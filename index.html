@@ -32,8 +32,21 @@
   function 기본고름(d) {
     const 주인방 = d.rooms.find(방 => 방.owner);
     const { 보증금, 월세 } = 월세조건(d, 주인방);
-    const 융자 = d.loan > 0 && d.rate > 0;
+    // 금리가 비거나 0 이어도 융자가 있으면 융자시로 셈(이자 0) — 엑셀 표와 같은 셈(1바퀴 반박 G2)
+    const 융자 = d.loan > 0;
     return { 주인세대: Boolean(주인방), 실거주: true, 월세: 보증금 > 0 || 월세 > 0, 전세: d.jeonseDep > 0, 융자, 무융자: 융자 };
+  }
+
+  // 자료로 안 되는 고름은 끔: 주인세대 줄이 없으면 주인세대 끔 · 전세 금액이 없으면 전세 끔 · 융자가 없으면 융자·무융자 끔
+  // (사람이 눌러 기억해 둔 고름이 엑셀을 고친 뒤에도 남아 카드가 엑셀 표와 갈리던 것 — 1바퀴 반박 G10)
+  function 고름맞추기(d, 고름) {
+    const 주인있음 = d.rooms.some(방 => 방.owner);
+    const 융자있음 = d.loan > 0;
+    const 맞춤 = { ...고름 };
+    if (!주인있음) 맞춤.주인세대 = false;
+    if (!(d.jeonseDep > 0)) 맞춤.전세 = false;
+    if (!융자있음) { 맞춤.융자 = false; 맞춤.무융자 = false; }
+    return 맞춤;
   }
 
   // 계약의 아래 문구만 여기서 만들고, 카드의 금액과 수익률은 숫자로 넘긴다.
@@ -71,7 +84,8 @@
       주인세대: 주인세대 && 임대방.length < 방들.length,
       보증금: 합(임대방, 'dep'),
       월세: 합(임대방, 'rent'),
-      값없음: 공실 === 임대방.length,
+      // 비고에 「공실」 이어도 적힌 보증금·월세는 셈에 들어가므로, 값이 하나도 없을 때만 「—」
+      값없음: 임대방.every(방 => !방.dep && !방.rent),
       구성: Array.from(구성),
       전세,
       공실,
@@ -79,7 +93,8 @@
     };
   }
 
-  function 보기만들기(d, 고름, 로고) {
+  function 보기만들기(d, 고른것, 로고) {
+    const 고름 = 고름맞추기(d, 고른것);
     const 주인방 = d.rooms.find(방 => 방.owner);
     const 임대방 = 고름.주인세대 ? d.rooms.filter(방 => !방.owner) : d.rooms;
     const 기본보증금 = 합(임대방, 'dep');
@@ -151,7 +166,7 @@
     };
   }
 
-  const 수익률계산 = { 기본고름, 보기만들기, 방표만들기 };
+  const 수익률계산 = { 기본고름, 고름맞추기, 보기만들기, 방표만들기 };
   if (typeof window !== 'undefined') window.수익률계산 = 수익률계산;
   if (typeof module !== 'undefined') module.exports = 수익률계산;
 })();
@@ -179,7 +194,7 @@
     ".card .kpi-item + .kpi-item::before{content:'';position:absolute;left:0;top:10px;bottom:14px;width:1px;background:rgba(235,226,210,0.14);}",
     ".card .kpi-label{font-size:24px;font-weight:500;color:#a69d92;line-height:1.25;margin-bottom:6px;white-space:nowrap;}",
     ".card .kpi-value{font-family:'CardSerif','CardSans',serif;font-size:68px;font-weight:700;color:#faf5ec;line-height:1.1;letter-spacing:-0.02em;white-space:nowrap;}",
-    ".card .kpi-value .u{font-size:0.5em;font-weight:600;color:#d8cfc1;margin-left:4px;}",
+    ".card .kpi-value .u{font-size:max(22px,0.5em);font-weight:600;color:#d8cfc1;margin-left:4px;}",
     ".card .kpi-sub{font-size:24px;font-weight:500;color:#d4b47c;line-height:1.2;margin-top:6px;white-space:nowrap;}",
 
     /* ── 아래 본문: 왼쪽 건물 단면 + 연결선 + 오른쪽 경우 카드 ── */
@@ -212,6 +227,44 @@
     ".card .floors.xdense .rent-sep{width:24px;}",
     ".card .floors.xdense .unit,.card .floors.xdense .lab{font-size:22px;}",
     ".card .floors.xdense .floor-comp{font-size:22px;}",
+    ".card .floors.xxdense{gap:4px;}",
+    ".card .floors.xxdense .floor-slab{row-gap:1px;padding:0 16px;border-radius:8px;grid-template-columns:54px minmax(0,1fr);}",
+    ".card .floors.xxdense .floor-tag{font-size:24px;}",
+    ".card .floors.xxdense .rent-val{font-size:26px;line-height:1.08;}",
+    ".card .floors.xxdense .dep{min-width:108px;}",
+    ".card .floors.xxdense .rent-sep{width:20px;}",
+    ".card .floors.xxdense .unit,.card .floors.xxdense .lab{font-size:22px;}",
+    ".card .floors.xxdense .floor-comp{font-size:22px;line-height:1.1;}",
+    ".card .floors.slim{gap:3px;}",
+    ".card .floors.slim .floor-slab{padding:0 14px;border-radius:7px;grid-template-columns:50px minmax(0,1fr) auto;grid-template-rows:1fr;column-gap:8px;row-gap:0;align-items:center;}",
+    ".card .floors.slim .floor-slab.is-owner{background:#2b251e;box-shadow:inset 4px 0 0 #d4b47c;}",
+    ".card .floors.slim .floor-tag{grid-row:1;font-size:22px;}",
+    ".card .floors.slim .floor-slab.is-owner .floor-tag{color:#d4b47c;}",
+    ".card .floors.slim .rent-val{font-size:23px;line-height:1.08;}",
+    ".card .floors.slim .dep{min-width:0;text-align:left;}",
+    ".card .floors.slim .rent-sep{width:14px;}",
+    ".card .floors.slim .unit,.card .floors.slim .lab{font-size:22px;}",
+    ".card .floors.slim .unit-manwon{display:none;}",
+    ".card .floors.slim .floor-comp{font-size:22px;line-height:1.08;text-align:right;}",
+    ".card .floors.slim .comp-types,.card .floors.slim .comp-types-dot{display:none;}",
+    ".card .comp-owner-slim{display:none;}",
+    ".card .floors.slim .comp-owner-slim{display:inline;}",
+    ".card .floors.slim .comp-dot{margin:0 5px;}",
+    ".card .floors.slim .floor-slab.compact-lab{column-gap:4px;padding:0 10px;}",
+    ".card .floors.slim .floor-slab.compact-lab .lab{display:none;}",
+    ".card .floors.slim .floor-slab.compact-lab .rent-sep{width:10px;}",
+    ".card .floors.slim .floor-slab.compact-lab .comp-dot{margin:0 3px;}",
+    ".card .floors.slim-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:stretch;}",
+    ".card .floors-col{display:flex;flex-direction:column;gap:3px;min-height:0;min-width:0;height:100%;}",
+    ".card .floors.slim-two .floor-slab{padding:0 10px;border-radius:6px;grid-template-columns:46px minmax(0,1fr);grid-template-rows:1fr;column-gap:4px;row-gap:0;align-items:center;}",
+    ".card .floors.slim-two .floor-slab.is-owner{background:#2b251e;box-shadow:inset 3px 0 0 #d4b47c;}",
+    ".card .floors.slim-two .floor-tag{grid-row:1;font-size:22px;}",
+    ".card .floors.slim-two .floor-slab.is-owner .floor-tag{color:#d4b47c;}",
+    ".card .floors.slim-two .rent-val{font-size:22px;line-height:1.05;text-align:right;}",
+    ".card .floors.slim-two .dep{min-width:0;text-align:left;}",
+    ".card .floors.slim-two .rent-sep{width:12px;}",
+    ".card .floors.slim-two .lab,.card .floors.slim-two .unit-manwon,.card .floors.slim-two .floor-comp{display:none;}",
+    ".card .floors.slim-two .unit{font-size:22px;}",
 
     ".card .floor-slab{flex:1 1 0;min-height:0;background:#23201d;border-radius:10px;overflow:hidden;padding:0 22px;display:grid;grid-template-columns:58px minmax(0,1fr);grid-template-rows:auto auto;row-gap:8px;align-content:center;}",
     ".card .floor-tag{grid-row:1 / 3;align-self:center;font-size:30px;font-weight:700;color:#b7a280;white-space:nowrap;line-height:1;}",
@@ -223,6 +276,11 @@
     ".card .unit{font-size:24px;font-weight:500;color:#a39a8e;margin-left:3px;}",
     ".card .lab{display:inline-block;font-size:24px;font-weight:400;color:#a39a8e;margin-right:5px;}",
     ".card .floor-comp{font-size:24px;font-weight:400;color:#a39a8e;line-height:1.2;white-space:nowrap;min-width:0;}",
+    ".card .floor-comp.comp-fold{font-size:22px;letter-spacing:-0.02em;}",
+    ".card .floor-comp.comp-fold .comp-dot{margin:0 4px;}",
+    ".card .floor-comp.comp-wrap{white-space:normal;line-height:1.22;}",
+    ".card .comp-line{display:block;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;}",
+    ".card .comp-item{display:inline-block;white-space:nowrap;}",
     ".card .comp-dot{color:#6b635a;margin:0 8px;}",
     ".card .comp-tag{color:#d4b47c;}",
 
@@ -277,7 +335,7 @@
     ".card .metric-cell{display:flex;flex-direction:column;min-width:0;}",
     ".card .metric-label{font-size:24px;font-weight:500;color:#6b645c;line-height:1.2;margin-bottom:4px;white-space:nowrap;}",
     ".card .metric-value{font-size:42px;font-weight:700;color:#191614;line-height:1.15;letter-spacing:-0.02em;white-space:nowrap;}",
-    ".card .metric-value .u{font-size:0.6em;font-weight:600;color:#4a443d;margin-left:2px;}",
+    ".card .metric-value .u{font-size:max(22px,0.6em);font-weight:600;color:#4a443d;margin-left:2px;}",
 
     ".card .yield-label{font-size:24px;font-weight:600;line-height:1.2;margin-bottom:4px;white-space:nowrap;}",
     ".card .sc-live .yield-label{color:#366956;}",
@@ -294,7 +352,7 @@
     ".card .sc-loan .yield-value{color:#5e4426;}",
     ".card .sc-cash .yield-value{color:#2f3c4b;}",
 
-    ".card .pct{font-size:0.5em;margin-left:4px;}",
+    ".card .pct{font-size:max(22px,0.5em);margin-left:4px;}",
     ".card .yield-base{margin-top:8px;padding-top:6px;border-top:1px solid rgba(25,22,20,0.14);display:flex;align-items:baseline;gap:12px;line-height:1.1;white-space:nowrap;}",
     ".card .yb-label{font-size:24px;font-weight:500;color:#6b645c;}",
     ".card .yb-val{font-size:34px;font-weight:700;color:#3d3833;letter-spacing:-0.02em;}",
@@ -353,7 +411,41 @@
     ".card .rt-floors.s-xs .rt-rooms{row-gap:4px;}",
     ".card .rt-floors.s-xs .rt-val{font-size:26px;margin-top:0;}",
     ".card .rt-floors.s-xs .rt-no,.card .rt-floors.s-xs .rt-type,.card .rt-floors.s-xs .rt-badge{font-size:22px;}",
-    ".card .rt-floors.s-xs .rt-tag{font-size:26px;}"
+    ".card .rt-floors.s-xs .rt-tag{font-size:26px;}",
+    ".card .rt-floors.rt-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:stretch;}",
+    ".card .rt-col{display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0;height:100%;}",
+    ".card .rt-floors.rt-two .rt-floor{grid-template-columns:76px minmax(0,1fr);padding:10px 14px 10px 0;border-radius:9px;}",
+    ".card .rt-floors.rt-two .rt-tag{font-size:28px;}",
+    ".card .rt-floors.rt-two .rt-room{padding:0 16px;}",
+    ".card .rt-floors.rt-two .rt-rooms{row-gap:8px;}",
+    ".card .rt-floors.rt-two .rt-top{gap:7px;}",
+    ".card .rt-floors.rt-two .rt-badge{padding:1px 6px 1px;}",
+    ".card .rt-floors.rt-two.s-m .rt-col{gap:10px;}",
+    ".card .rt-floors.rt-two.s-m .rt-val{font-size:36px;margin-top:4px;}",
+    ".card .rt-floors.rt-two.s-m .rt-no,.card .rt-floors.rt-two.s-m .rt-type{font-size:24px;}",
+    ".card .rt-floors.rt-two.s-s .rt-col{gap:8px;}",
+    ".card .rt-floors.rt-two.s-s .rt-floor{padding:7px 14px 7px 0;}",
+    ".card .rt-floors.rt-two.s-s .rt-rooms{row-gap:6px;}",
+    ".card .rt-floors.rt-two.s-s .rt-val{font-size:30px;margin-top:2px;}",
+    ".card .rt-floors.rt-two.s-s .rt-no,.card .rt-floors.rt-two.s-s .rt-type{font-size:23px;}",
+    ".card .rt-floors.rt-two.s-s .rt-tag{font-size:26px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-col{gap:6px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-floor{padding:4px 12px 4px 0;border-radius:8px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-rooms{row-gap:4px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-room{padding:0 12px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-top{line-height:1.12;gap:6px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-val{font-size:26px;line-height:1.1;margin-top:1px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-no,.card .rt-floors.rt-two.s-xs .rt-type,.card .rt-floors.rt-two.s-xs .rt-badge{font-size:22px;}",
+    ".card .rt-floors.rt-two.s-xs .rt-tag{font-size:24px;}",
+    ".card .rt-floors.s-xxs{gap:4px;}",
+    ".card .rt-floors.rt-two.s-xxs .rt-col{gap:4px;}",
+    ".card .rt-floors.s-xxs .rt-floor{padding:2px 12px 2px 0;border-radius:7px;}",
+    ".card .rt-floors.s-xxs .rt-rooms{row-gap:2px;}",
+    ".card .rt-floors.s-xxs .rt-room{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 12px;}",
+    ".card .rt-floors.s-xxs .rt-top{gap:6px;line-height:1.1;min-width:0;}",
+    ".card .rt-floors.s-xxs .rt-val{font-size:22px;line-height:1.1;margin-top:0;flex-shrink:0;}",
+    ".card .rt-floors.s-xxs .rt-no,.card .rt-floors.s-xxs .rt-type,.card .rt-floors.s-xxs .rt-badge{font-size:22px;}",
+    ".card .rt-floors.s-xxs .rt-tag{font-size:22px;}"
   ].join('\n');
 
   // ── 글자·숫자 꾸미기 ──
@@ -490,28 +582,97 @@
   };
 
   function floorCompHtml(f) {
-    const parts = [];
+    const typeParts = [];
+    const metaParts = [];
     const comp = Array.isArray(f.구성) ? f.구성 : [];
     let hasOwnerInComp = false;
     for (let i = 0; i < comp.length; i++) {
       const name = String(comp[i][0] || '');
       const cnt = comp[i][1];
       if (name.indexOf('주인') >= 0) hasOwnerInComp = true;
-      parts.push(esc(name + ' ' + cnt));
+      typeParts.push(esc(name + ' ' + cnt));
     }
     if (f.주인세대 && !hasOwnerInComp) {
-      parts.push('주인세대 1');
+      typeParts.push('주인세대 1');
+    }
+    if (f.주인세대) {
+      metaParts.push('<span class="comp-tag comp-owner-slim">주인</span>');
     }
     if (f.전세 > 0) {
-      parts.push('<span class="comp-tag">전세 ' + esc(f.전세) + '</span>');
+      metaParts.push('<span class="comp-tag">전세 ' + esc(f.전세) + '</span>');
     }
     if (f.공실 > 0) {
-      parts.push('<span class="comp-tag">공실 ' + esc(f.공실) + '</span>');
+      metaParts.push('<span class="comp-tag">공실 ' + esc(f.공실) + '</span>');
     }
     if (f.세대 != null) {
-      parts.push(esc(f.세대 + '세대'));
+      metaParts.push(esc(f.세대 + '세대'));
     }
-    return parts.join('<span class="comp-dot">·</span>');
+    const dot = '<span class="comp-dot">·</span>';
+    const typesHtml = typeParts.length ? '<span class="comp-types">' + typeParts.join(dot) + '</span>' : '';
+    let metaHtml = '';
+    for (let j = 0; j < metaParts.length; j++) {
+      if (j > 0) {
+        const prevOwnerOnly = j === 1 && f.주인세대;
+        metaHtml += '<span class="comp-dot' + (prevOwnerOnly ? ' comp-owner-slim' : '') + '">·</span>';
+      }
+      metaHtml += metaParts[j];
+    }
+    const hasVisibleMeta = f.전세 > 0 || f.공실 > 0 || f.세대 != null;
+    if (typesHtml && metaHtml) {
+      return typesHtml + (hasVisibleMeta ? '<span class="comp-dot comp-types-dot">·</span>' : '') + metaHtml;
+    }
+    return typesHtml || metaHtml;
+  }
+
+  function floorCompFoldData(f) {
+    const comp = Array.isArray(f.구성) ? f.구성 : [];
+    const nonOwner = [];
+    let hasOwnerInComp = false;
+    for (let i = 0; i < comp.length; i++) {
+      const name = String(comp[i][0] || '');
+      const cnt = comp[i][1];
+      if (name.indexOf('주인') >= 0) {
+        hasOwnerInComp = true;
+      } else {
+        nonOwner.push([name, cnt]);
+      }
+    }
+    let summary = '';
+    if (nonOwner.length >= 2) {
+      let best = nonOwner[0];
+      for (let i = 1; i < nonOwner.length; i++) {
+        if ((nonOwner[i][1] || 0) > (best[1] || 0)) best = nonOwner[i];
+      }
+      summary = String(best[0] || '') + ' 외 ' + (nonOwner.length - 1);
+    } else if (nonOwner.length === 1) {
+      summary = String(nonOwner[0][0] || '') + ' ' + nonOwner[0][1];
+    }
+    const meta = [];
+    if (f.주인세대 || hasOwnerInComp) meta.push({ t: '주인세대', s: '주인', tag: 1 });
+    if (f.전세 > 0) meta.push({ t: '전세 ' + f.전세, tag: 1 });
+    if (f.공실 > 0) meta.push({ t: '공실 ' + f.공실, tag: 1 });
+    if (f.세대 != null) meta.push({ t: f.세대 + '세대', tag: 0 });
+    return { s: summary, m: meta };
+  }
+
+  function renderCompFold(data, mode) {
+    const dot = '<span class="comp-dot">·</span>';
+    const metaHtml = (data.m || []).map(function (it) {
+      const txt = mode === 'short' && it.s ? it.s : it.t;
+      const cls = it.tag ? 'comp-item comp-tag' : 'comp-item';
+      return '<span class="' + cls + '">' + esc(txt) + '</span>';
+    }).join(dot);
+    if (mode === 'meta' || !data.s) {
+      return metaHtml;
+    }
+    const sumHtml = '<span class="comp-item">' + esc(data.s) + '</span>';
+    if (mode === 'wrap') {
+      if (metaHtml) {
+        return '<span class="comp-line">' + sumHtml + '</span> <span class="comp-line">' + metaHtml + '</span>';
+      }
+      return '<span class="comp-line">' + sumHtml + '</span>';
+    }
+    return metaHtml ? sumHtml + dot + metaHtml : sumHtml;
   }
 
   function floorSlabHtml(f) {
@@ -524,17 +685,18 @@
       const depStr = depN >= 100000
         ? fmtFloorMoneyHtml(depN)
         : depN.toLocaleString('ko-KR');
-      const depUnit = depN >= 100000 ? '' : '<span class="unit">만원</span>';
+      const depUnit = depN >= 100000 ? '' : '<span class="unit unit-manwon">만원</span>';
       const monStr = monN >= 100000
         ? fmtFloorMoneyHtml(monN)
-        : monN.toLocaleString('ko-KR') + '<span class="unit">만원</span>';
+        : monN.toLocaleString('ko-KR') + '<span class="unit unit-manwon">만원</span>';
       rentHtml = '<span class="dep"><span class="lab">보</span>' + depStr + '</span>' + depUnit +
         '<span class="rent-sep">/</span><span class="lab">월</span><span class="mon">' + monStr + '</span>';
     }
+    const foldAttr = esc(JSON.stringify(floorCompFoldData(f)));
     return '<div class="floor-slab' + (f.주인세대 ? ' is-owner' : '') + '">' +
       '<div class="floor-tag">' + esc(f.이름) + '</div>' +
       '<div class="rent-val">' + rentHtml + '</div>' +
-      '<div class="floor-comp">' + floorCompHtml(f) + '</div>' +
+      '<div class="floor-comp" data-comp-fold="' + foldAttr + '">' + floorCompHtml(f) + '</div>' +
       '</div>';
   }
 
@@ -625,8 +787,28 @@
 
     const floors = Array.isArray(v.층) ? v.층 : [];
     const fn = floors.length;
-    const floorCls = 'floors' + (fn >= 1 && fn <= 4 ? ' cnt-' + fn : '') + (fn >= 8 ? ' xdense' : fn >= 6 ? ' dense' : '');
-    const floorsHtml = floors.map(floorSlabHtml).join('');
+    let floorCls = 'floors';
+    if (fn >= 1 && fn <= 4) floorCls += ' cnt-' + fn;
+    if (fn >= 22) floorCls += ' slim-two';
+    else if (fn >= 12) floorCls += ' slim';
+    else if (fn >= 9) floorCls += ' xxdense';
+    else if (fn >= 8) floorCls += ' xdense';
+    else if (fn >= 6) floorCls += ' dense';
+
+    let floorsHtml;
+    if (fn >= 22) {
+      const mid = Math.ceil(fn / 2);
+      floorsHtml = '<div class="floors-col">' + floors.slice(0, mid).map(floorSlabHtml).join('') + '</div>' +
+        '<div class="floors-col">' + floors.slice(mid).map(floorSlabHtml).join('') + '</div>';
+    } else {
+      floorsHtml = floors.map(floorSlabHtml).join('');
+    }
+    let unitNote = v.층요약 || '';
+    if (fn >= 22 && unitNote.indexOf('보/월') < 0) {
+      unitNote = (unitNote ? unitNote + ' · ' : '') + '보/월(만)';
+    } else if (fn >= 12 && unitNote.indexOf('만원') < 0) {
+      unitNote = (unitNote ? unitNote + ' · ' : '') + '만원';
+    }
 
     const cards = Array.isArray(v.카드) ? v.카드 : [];
     const cn = cards.length;
@@ -655,7 +837,7 @@
         '<div class="building-col">' +
           '<div class="building-head">' +
             '<h2 class="building-title">층별 임대 내역</h2>' +
-            '<div class="building-unit-note">' + esc(v.층요약 || '') + '</div>' +
+            '<div class="building-unit-note">' + esc(unitNote) + '</div>' +
           '</div>' +
           '<div class="' + floorCls + '">' + floorsHtml + '</div>' +
         '</div>' +
@@ -670,46 +852,92 @@
     '</div>';
   }
 
+  function twoColGridCols(maxInCol) {
+    if (maxInCol <= 1) return 1;
+    if (maxInCol <= 4) return maxInCol;
+    if (maxInCol <= 6) return 3;
+    return 4;
+  }
+
+  function renderRoomFloor(f, cols) {
+    const rooms = Array.isArray(f.방) ? f.방 : [];
+    const rows = Math.max(1, Math.ceil(rooms.length / cols));
+    const roomsHtml = rooms.map(function (r) {
+      let badge = '';
+      if (r.전세) badge = '<span class="rt-badge">전세</span>';
+      else if (r.공실) badge = '<span class="rt-badge">공실</span>';
+      const dep = r.보증금 || 0;
+      const rent = r.월세 || 0;
+      const val = r.공실 ? '—' : rent === 0 ? fmtDepPlain(dep) : fmtDepPlain(dep) + ' / ' + comma(rent);
+      return '<div class="rt-room' + (r.주인세대 ? ' owner' : '') + '">' +
+        '<div class="rt-top">' +
+          '<span class="rt-no">' + esc(r.호) + '</span>' +
+          '<span class="rt-type">' + esc(r.구분 || '') + '</span>' +
+          badge +
+        '</div>' +
+        '<div class="rt-val">' + esc(val) + '</div>' +
+      '</div>';
+    }).join('');
+    return '<div class="rt-floor' + (f.주인세대 ? ' owner' : '') + '" style="flex:' + rows + ' 1 0px">' +
+      '<div class="rt-tag">' + esc(f.이름) + '</div>' +
+      '<div class="rt-rooms" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + roomsHtml + '</div>' +
+    '</div>';
+  }
+
   function 방표(값) {
     const floors = Array.isArray(값.층) ? 값.층 : [];
     const maxN = Math.max(1, floors.reduce(function (m, f) {
       return Math.max(m, (f.방 || []).length);
     }, 0));
-    const cols = Math.max(4, maxN <= 6 ? maxN : maxN <= 12 ? Math.ceil(maxN / 2) : Math.ceil(maxN / 3));
-    const totalRows = floors.reduce(function (a, f) {
+    const singleCols = Math.max(4, maxN <= 6 ? maxN : maxN <= 12 ? Math.ceil(maxN / 2) : 6);
+    const singleTotalRows = floors.reduce(function (a, f) {
       const len = (f.방 || []).length;
-      return a + Math.max(1, Math.ceil(len / cols));
+      return a + Math.max(1, Math.ceil(len / singleCols));
     }, 0);
-    const size = totalRows <= 5 ? 's-l' : totalRows <= 7 ? 's-m' : 's-s';
 
     const kpis = kpiHtml('세대 수', esc((값.세대 != null ? 값.세대 : 0) + '세대')) +
       kpiHtml('보증금 합계', esc(fmtManPlain(값.보증금합))) +
       kpiHtml('월세 합계', esc(fmtManPlain(값.월세합)));
 
-    const flHtml = floors.map(function (f) {
-      const rooms = Array.isArray(f.방) ? f.방 : [];
-      const rows = Math.max(1, Math.ceil(rooms.length / cols));
-      const roomsHtml = rooms.map(function (r) {
-        let badge = '';
-        if (r.전세) badge = '<span class="rt-badge">전세</span>';
-        else if (r.공실) badge = '<span class="rt-badge">공실</span>';
-        const dep = r.보증금 || 0;
-        const rent = r.월세 || 0;
-        const val = r.공실 ? '—' : rent === 0 ? fmtDepPlain(dep) : fmtDepPlain(dep) + ' / ' + comma(rent);
-        return '<div class="rt-room' + (r.주인세대 ? ' owner' : '') + '">' +
-          '<div class="rt-top">' +
-            '<span class="rt-no">' + esc(r.호) + '</span>' +
-            '<span class="rt-type">' + esc(r.구분 || '') + '</span>' +
-            badge +
-          '</div>' +
-          '<div class="rt-val">' + esc(val) + '</div>' +
-        '</div>';
-      }).join('');
-      return '<div class="rt-floor' + (f.주인세대 ? ' owner' : '') + '" style="flex:' + rows + ' 1 0px">' +
-        '<div class="rt-tag">' + esc(f.이름) + '</div>' +
-        '<div class="rt-rooms" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + roomsHtml + '</div>' +
-      '</div>';
-    }).join('');
+    const useTwo = floors.length >= 2 && singleTotalRows > 10;
+    let wrapCls;
+    let flHtml;
+
+    if (!useTwo) {
+      const size = singleTotalRows <= 5 ? 's-l' : singleTotalRows <= 7 ? 's-m' : singleTotalRows <= 8 ? 's-s' : 's-xs';
+      wrapCls = 'rt-floors ' + size;
+      flHtml = floors.map(function (f) { return renderRoomFloor(f, singleCols); }).join('');
+    } else {
+      const baseCols = twoColGridCols(maxN);
+      const rowWeights = floors.map(function (f) {
+        return Math.max(1, Math.ceil((f.방 || []).length / baseCols));
+      });
+      const totalW = rowWeights.reduce(function (a, b) { return a + b; }, 0);
+      let split = 1;
+      let bestMax = Infinity;
+      let acc = 0;
+      for (let idx = 0; idx < floors.length - 1; idx++) {
+        acc += rowWeights[idx];
+        const m = Math.max(acc, totalW - acc);
+        if (m < bestMax || (m === bestMax && acc >= totalW - acc)) {
+          bestMax = m;
+          split = idx + 1;
+        }
+      }
+      const leftFloors = floors.slice(0, split);
+      const rightFloors = floors.slice(split);
+      const leftMaxN = Math.max(1, leftFloors.reduce(function (m, f) { return Math.max(m, (f.방 || []).length); }, 0));
+      const rightMaxN = Math.max(1, rightFloors.reduce(function (m, f) { return Math.max(m, (f.방 || []).length); }, 0));
+      const leftCols = twoColGridCols(leftMaxN);
+      const rightCols = twoColGridCols(rightMaxN);
+      const leftRows = leftFloors.reduce(function (a, f) { return a + Math.max(1, Math.ceil((f.방 || []).length / leftCols)); }, 0);
+      const rightRows = rightFloors.reduce(function (a, f) { return a + Math.max(1, Math.ceil((f.방 || []).length / rightCols)); }, 0);
+      const maxColRows = Math.max(leftRows, rightRows);
+      const size = maxColRows <= 6 ? 's-m' : maxColRows <= 8 ? 's-s' : maxColRows <= 11 ? 's-xs' : 's-xxs';
+      wrapCls = 'rt-floors rt-two ' + size;
+      flHtml = '<div class="rt-col">' + leftFloors.map(function (f) { return renderRoomFloor(f, leftCols); }).join('') + '</div>' +
+        '<div class="rt-col">' + rightFloors.map(function (f) { return renderRoomFloor(f, rightCols); }).join('') + '</div>';
+    }
 
     return '<div class="card rooms">' +
       '<div class="kpi-strip">' +
@@ -721,7 +949,7 @@
         '</div>' +
         '<div class="rt-kpis">' + kpis + '</div>' +
       '</div>' +
-      '<div class="rt-floors ' + size + '">' + flHtml + '</div>' +
+      '<div class="' + wrapCls + '">' + flHtml + '</div>' +
     '</div>';
   }
 
@@ -759,6 +987,22 @@
     return y;
   }
 
+  function clippedIn(parent, children, pad) {
+    if (!parent) return false;
+    if (parent.scrollHeight > parent.clientHeight + 1) return true;
+    const m = pad || 0;
+    const base = parent.offsetParent;
+    const pTop = topIn(parent, base);
+    const pBot = pTop + parent.clientHeight;
+    for (let i = 0; i < children.length; i++) {
+      const ch = children[i];
+      if (!ch || !ch.offsetHeight) continue;
+      const cTop = topIn(ch, base);
+      if (cTop < pTop + m - 0.5 || cTop + ch.offsetHeight > pBot - m + 0.5) return true;
+    }
+    return false;
+  }
+
   function drawLinks(card) {
     const svg = card.querySelector('.connector-svg');
     if (!svg) return;
@@ -767,9 +1011,14 @@
       return;
     }
     const grid = card.querySelector('.body-grid');
+    const floorsEl = card.querySelector('.floors');
     const own = card.querySelector('.floor-slab.is-owner');
     const cards = Array.from(card.querySelectorAll('.scenario-card'));
     if (!grid || !own || !cards.length) {
+      svg.innerHTML = '';
+      return;
+    }
+    if (floorsEl && floorsEl.classList.contains('slim-two') && own.parentElement === floorsEl.firstElementChild) {
       svg.innerHTML = '';
       return;
     }
@@ -847,15 +1096,30 @@
 
   function fitROI(card) {
     const floors = card.querySelector('.floors');
-    if (floors) {
-      const slabs = Array.from(floors.children);
-      if (overflowY(slabs)) {
-        if (!floors.classList.contains('dense') && !floors.classList.contains('xdense')) {
-          floors.classList.add('dense');
+    if (floors && !floors.classList.contains('slim-two')) {
+      const order = ['', 'dense', 'xdense', 'xxdense', 'slim'];
+      let i = 0;
+      for (let k = order.length - 1; k >= 1; k--) {
+        if (floors.classList.contains(order[k])) { i = k; break; }
+      }
+      const slabs = Array.from(floors.querySelectorAll('.floor-slab'));
+      const roiOverflow = function () {
+        if (floors.scrollHeight > floors.clientHeight + 1) return true;
+        for (let s = 0; s < slabs.length; s++) {
+          const sl = slabs[s];
+          if (clippedIn(sl, [sl.querySelector('.rent-val'), sl.querySelector('.floor-comp')])) return true;
         }
-        if (overflowY(slabs)) {
-          floors.classList.remove('dense');
-          floors.classList.add('xdense');
+        return false;
+      };
+      while (roiOverflow() && i < order.length - 1) {
+        if (order[i]) floors.classList.remove(order[i]);
+        i++;
+        floors.classList.add(order[i]);
+      }
+      if (floors.classList.contains('slim')) {
+        const note = card.querySelector('.building-unit-note');
+        if (note && note.textContent.indexOf('만원') < 0) {
+          note.textContent = (note.textContent ? note.textContent + ' · ' : '') + '만원';
         }
       }
     }
@@ -882,9 +1146,48 @@
         shrink(el, [el].concat(Array.from(el.querySelectorAll('.unit, .lab'))), 22);
       }
     });
+    const isSlimFloors = !!(floors && (floors.classList.contains('slim') || floors.classList.contains('slim-two')));
     card.querySelectorAll('.floor-comp').forEach(function (el) {
       shrink(el, [el], 22);
+      if (isSlimFloors || el.scrollWidth <= el.clientWidth + 1) return;
+      const raw = el.getAttribute('data-comp-fold');
+      if (!raw) return;
+      let data;
+      try { data = JSON.parse(raw); } catch (e) { return; }
+      const sl = el.closest('.floor-slab');
+      const rv = sl ? sl.querySelector('.rent-val') : null;
+      // 1단계: 유형별 수를 「대표유형 외 N」으로 접기 (주인세대·전세·공실·N세대 유지)
+      el.classList.add('comp-fold');
+      el.style.fontSize = '22px';
+      el.innerHTML = renderCompFold(data, 'fold');
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      // 2단계: 그래도 넘치면 두 줄 허용 (위: 유형 요약, 아래: 주인세대·전세·공실·N세대)
+      el.classList.add('comp-wrap');
+      el.innerHTML = renderCompFold(data, 'wrap');
+      const wrapFitsX = el.scrollWidth <= el.clientWidth + 1;
+      const wrapFitsY = !sl || !clippedIn(sl, [rv, el], 4);
+      if (wrapFitsX && wrapFitsY) return;
+      // 3단계: 좁은 고층 칸(세로 여유 부족)에서는 1줄 축약(주인세대→주인, 최후엔 메타만)으로 N세대·전세·공실·주인세대 절대 보존
+      el.classList.remove('comp-wrap');
+      el.innerHTML = renderCompFold(data, 'short');
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      el.innerHTML = renderCompFold(data, 'meta');
+      if (el.scrollWidth > el.clientWidth + 1) {
+        el.classList.add('comp-wrap');
+      }
     });
+    card.querySelectorAll('.floor-tag').forEach(function (el) {
+      shrink(el, [el], 22);
+    });
+    if (floors && floors.classList.contains('slim')) {
+      card.querySelectorAll('.floor-slab').forEach(function (sl) {
+        const rv = sl.querySelector('.rent-val');
+        if (sl.scrollWidth > sl.clientWidth + 1 || (rv && rv.scrollWidth > rv.clientWidth + 1)) {
+          sl.classList.add('compact-lab');
+          if (rv) shrink(rv, [rv].concat(Array.from(rv.querySelectorAll('.unit, .lab'))), 22);
+        }
+      });
+    }
 
     // 오른쪽 카드 (3장 꼴) — 이름·보조줄 각자 너비로 줄여 한쪽만 줄어드는 현상 방지
     card.querySelectorAll('.sc-head').forEach(function (el) {
@@ -929,10 +1232,21 @@
   function fitRooms(card) {
     const box = card.querySelector('.rt-floors');
     if (box) {
-      const order = ['s-l', 's-m', 's-s', 's-xs'];
+      const order = ['s-l', 's-m', 's-s', 's-xs', 's-xxs'];
       let i = order.findIndex(function (c) { return box.classList.contains(c); });
       if (i < 0) i = 0;
-      while (overflowY(Array.from(box.children)) && i < order.length - 1) {
+      const cols = Array.from(box.querySelectorAll('.rt-col'));
+      const floors = Array.from(box.querySelectorAll('.rt-floor'));
+      const roomsOverflow = function () {
+        if (overflowY([box].concat(cols))) return true;
+        for (let f = 0; f < floors.length; f++) {
+          const fl = floors[f];
+          const kids = [fl.querySelector('.rt-rooms')].concat(Array.from(fl.querySelectorAll('.rt-val')));
+          if (clippedIn(fl, kids)) return true;
+        }
+        return false;
+      };
+      while (roomsOverflow() && i < order.length - 1) {
         box.classList.remove(order[i]);
         i++;
         box.classList.add(order[i]);
@@ -945,6 +1259,9 @@
     if (tb) shrink(tb, [tb.querySelector('.rt-title')], 30);
     card.querySelectorAll('.rt-room').forEach(function (el) {
       shrink(el, Array.from(el.querySelectorAll('.rt-val, .rt-no, .rt-type, .rt-badge')), 22);
+    });
+    card.querySelectorAll('.rt-tag').forEach(function (el) {
+      shrink(el, [el], 22);
     });
   }
 
@@ -1042,14 +1359,19 @@
     const numOf = cell => {
       if (!cell) return null;
       if (typeof cell.v === 'number') return cell.v;
-      if (typeof cell.v === 'string') { const s = cell.v.replace(/[,\s]|만원|원/g, ''); if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s); }
+      if (typeof cell.v === 'string') {
+        const s = cell.v.replace(/[,\s]|만원|원/g, '');
+        if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+        if (/^-?\d+(\.\d+)?%$/.test(s)) return parseFloat(s) / 100; // 금리 칸이 글자 「5.5%」 로 남은 때(2바퀴 기록)
+      }
       return null;
     };
     const right = (L, span = 10) => { if (!L) return null; for (let c = L.c + 1; c <= L.c + span; c++) { const n = numOf(g(L.r, c)); if (n != null) return n; } return null; };
     const textRight = (L, span = 10) => { if (!L) return ''; for (let c = L.c + 1; c <= L.c + span; c++) { const x = g(L.r, c); if (x && typeof x.v === 'string' && x.v.trim()) return x.v.trim(); } return ''; };
 
     const errors = [], warns = [];
-    let price = right(find(['매매가격', '매도가격', '매매가', '매도가', '매매금액']));
+    const PL = find(['매매가격', '매도가격', '매매가', '매도가', '매매금액']);
+    let price = right(PL);
     let loan = right(find(['융자금액', '융자', '융자금', '융자액', '대출금', '대출금액', '대출액', '대출', '대출원금']));
     let rate = null;
     const RL = find(['금리', '이율', '대출이율', '대출금리', '융자금리', '이자율', '융자이율']);
@@ -1093,21 +1415,30 @@
     }
 
     const rooms = [];
+    let 호수없음 = 0;
     if (H) {
+      const 합계줄 = r => all.some(y => y.r === r && y.c >= H.c0 && y.c <= H.c1 && typeof y.v === 'string' && /^(총합계|합계|총계|계)$/.test(norm(y.v)));
+      // 머리줄 아래 「합계」 줄이 있으면 거기까지 빈 줄 상관없이 다 읽음(엑셀 합계와 같은 범위 · 1바퀴 반박 G7)
+      let 끝 = null;
+      for (let r = H.r + 1; r <= H.r + 400; r++) if (합계줄(r)) { 끝 = r; break; }
       let empty = 0;
-      for (let r = H.r + 1; r <= H.r + 400; r++) {
+      for (let r = H.r + 1; r <= (끝 ?? H.r + 400); r++) {
+        if (r === 끝) break;
         const rowCells = all.filter(y => y.r === r && y.c >= H.c0 && y.c <= H.c1);
-        if (rowCells.some(y => typeof y.v === 'string' && /^(총합계|합계|총계|계)$/.test(norm(y.v)))) break;
-        if (rowCells.some(y => typeof y.v === 'string' && !y.merged && /^[▶※]/.test(y.v.trim()))) break;
+        // ※·▶ 로 시작하는 글은 층·호수 칸(머리줄 앞쪽)에 있을 때만 표가 끝난 것으로 봄 · 비고의 「※ 만기」 같은 글은 방 그대로(G8)
+        const 앞칸끝 = H.type != null ? H.type : H.dep;
+        if (끝 == null && rowCells.some(y => typeof y.v === 'string' && !y.merged && y.c < 앞칸끝 && /^[▶※]/.test(y.v.trim()))) break;
         const hoC = g(r, H.ho), tC = H.type != null ? g(r, H.type) : null;
         const ho = hoC && hoC.v != null && hoC.v !== '' ? String(hoC.v).trim() : '';
         const type = tC && tC.v != null ? String(tC.v).trim() : '';
         const dep = numOf(g(r, H.dep)), rent = numOf(g(r, H.rent));
-        if (!rowCells.length) { if (++empty >= 6) break; continue; }
+        if (!rowCells.length) { if (끝 == null && ++empty >= 6) break; continue; }
         empty = 0;
         if (!ho && !type && dep == null && rent == null) continue;
-        if (!ho && !type) continue;
-        if (/^(소계|합계)/.test(norm(ho)) || /^(소계|합계)/.test(norm(type))) continue;
+        // 소계 줄 = 층·호수·유형 칸이 「소계/합계」 로 시작(엑셀 틀 셈과 같은 칸만 · 비고 글은 안 봄 · 2바퀴 H3)
+        if (rowCells.some(y => typeof y.v === 'string' && !y.merged && y.c < H.dep && /^(소계|합계)/.test(norm(y.v)))) continue;
+        // 호수·유형이 비어도 보증금·월세가 있으면 방으로 셈(엑셀 합계도 셈 · G9)
+        if (!ho && !type) 호수없음++;
         const fC = H.floor != null ? g(r, H.floor) : null;
         const nC = H.note != null ? g(r, H.note) : null;
         const note = nC && nC.v != null ? String(nC.v).trim() : '';
@@ -1115,11 +1446,18 @@
       }
     }
 
-    if (price == null) errors.push('「매매가격」 칸을 못 찾았어요');
+    if (price == null) errors.push(PL ? '「매매가격」 칸이 비어 있어요 · 매매가격을 적으면 카드가 나와요' : '「매매가격」 칸을 못 찾았어요');
     if (!H) errors.push('방 표 머리줄(「호수」「보증금」「월세」)을 못 찾았어요');
-    else if (!rooms.length) errors.push('방 표에 방이 하나도 없어요');
+    else if (!rooms.length) errors.push('방 표에 방이 하나도 없어요 · 임대 내역에 방을 적으면 카드가 나와요');
+    if (호수없음) warns.push('호수·유형이 빈 줄 ' + 호수없음 + '개도 방으로 셈했어요');
     if (loan == null) { loan = 0; warns.push('「융자금액」 칸을 못 찾아 융자 0으로 계산했어요'); }
-    if (rate == null) { if (loan > 0) errors.push('대출 금리(예: 5.5%)를 못 찾았어요 · 「융자이자」 줄 옆에 금리를 적어 주세요'); rate = 0; }
+    if (rate == null) {
+      if (loan > 0) {
+        if (RL) warns.push('「금리」 칸이 비어 있어 이자 없이 셈했어요 · 금리를 적어 주세요');
+        else errors.push('대출 금리(예: 5.5%)를 못 찾았어요 · 「융자이자」 줄 옆에 금리를 적어 주세요');
+      }
+      rate = 0;
+    } else if (rate === 0 && loan > 0) warns.push('금리가 0%예요 · 이자 없이 셈했어요');
 
     // 원 단위로 적은 엑셀이면 만원으로 바꿈
     if (price != null && price >= 1e7) {
@@ -1134,7 +1472,8 @@
     for (const x of rooms) {
       x.owner = /주인/.test(x.type + ' ' + x.note);
       x.jeonse = !x.owner && ((x.rent === 0 && x.dep > 0) || /전세/.test(x.note));
-      x.vacant = !x.owner && x.dep === 0 && x.rent === 0;
+      // 비고에 「공실」 이면 공실로 보여 줌(적힌 보증금·월세는 엑셀 합계처럼 셈에 그대로 · G15)
+      x.vacant = !x.owner && ((x.dep === 0 && x.rent === 0) || /공실/.test(x.note));
       x.floor = floorOf(x);
     }
     return { price, loan, rate, rooms, jeonseDep, jeonseRent, monthlyDep, monthlyRent, place, errors, warns };
@@ -1697,13 +2036,16 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 
 // ── 체크 6개 시트별 저장 (Office.context.document.settings + 메모리) ──
-function loadSheetPicks(sheetId, defaults) {
+// 열쇠 = 「눌림:<시트id>」(옛 판은 「고름:」 에 체크 6개를 다 적었음 → 섞이지 않게 새 열쇠 · 2바퀴 C3)
+// 사람이 직접 누른 체크만 기억함 · 나머지는 엑셀 값에서 매번 새로 정함
+// (전부 기억하면 엑셀에 전세·융자를 새로 적어도 체크가 안 따라오던 것 — 1바퀴 반박 G10)
+function loadSheetPicks(sheetId) {
   let saved = 고름기억.get(sheetId);
   if (!saved && inExcel) {
     try {
       const st = Office.context && Office.context.document && Office.context.document.settings;
       if (st && typeof st.get === 'function') {
-        const raw = st.get('고름:' + sheetId);
+        const raw = st.get('눌림:' + sheetId);
         if (raw && typeof raw === 'object') {
           saved = raw;
           고름기억.set(sheetId, { ...raw });
@@ -1711,7 +2053,11 @@ function loadSheetPicks(sheetId, defaults) {
       }
     } catch (e) {}
   }
-  return saved ? { ...defaults, ...saved } : { ...defaults };
+  return saved ? { ...saved } : {};
+}
+
+function 고름정하기(d, touched) {
+  return 계산.고름맞추기(d, { ...계산.기본고름(d), ...touched });
 }
 
 function saveSheetPicks(sheetId, picks) {
@@ -1721,7 +2067,7 @@ function saveSheetPicks(sheetId, picks) {
   try {
     const st = Office.context && Office.context.document && Office.context.document.settings;
     if (st && typeof st.set === 'function') {
-      st.set('고름:' + sheetId, copy);
+      st.set('눌림:' + sheetId, copy);
       if (typeof st.saveAsync === 'function') st.saveAsync(() => {});
     }
   } catch (e) {}
@@ -1766,6 +2112,9 @@ function 그리기() {
   for (const [key, id] of Object.entries(선택)) {
     $(id).checked = Boolean(picks[key]);
   }
+  // 자료로 안 되는 체크는 누를 수 없게(엑셀에 주인세대 줄·융자가 없으면 끔)
+  $('pickOwner').disabled = !d.rooms.some(r => r.owner);
+  $('pickLoan').disabled = !(d.loan > 0);
   $('pickLive').disabled = !picks.주인세대;
   $('pickMonthly').disabled = !picks.주인세대;
   $('pickJeonse').disabled = !picks.주인세대 || !(d.jeonseDep > 0);
@@ -1785,8 +2134,8 @@ function 그리기() {
   const cardA = 미리보기(
     'A',
     v ? 그림.수익률(v) : '',
-    error || (d.errors && d.errors[0]) || '매매가격과 방을 적으면 수익률 카드가 나와요.',
-    Boolean(error || (d.errors && d.errors.length))
+    current.표없음 ? '수익률표 시트를 누르면 카드가 나와요.' : error || (d.errors && d.errors[0]) || '매매가격과 방을 적으면 수익률 카드가 나와요.',
+    !current.표없음 && Boolean(error || (d.errors && d.errors.length))
   );
   if (cardA && v) {
     cardA.dataset.scenarioKinds = v.카드.map(s => s.종류).join(',');
@@ -1805,8 +2154,9 @@ $('choices').addEventListener('change', e => {
   if (!current || input.type !== 'checkbox') return;
   const key = Object.keys(선택).find(k => 선택[k] === input.id);
   if (!key) return;
-  current.picks[key] = input.checked;
-  saveSheetPicks(current.sheetId, current.picks);
+  current.touched = { ...current.touched, [key]: input.checked };
+  saveSheetPicks(current.sheetId, current.touched);
+  current.picks = 고름정하기(current.d, current.touched);
   그리기();
 });
 
@@ -1979,29 +2329,46 @@ $('insertB').addEventListener('click', () => insertCardToExcel('B'));
 
 // ── 시트 읽기 및 반영 ──
 function makeCleanName(sheetName, place) {
-  const generic = /^(sheet|시트)\s*\d*$/i.test(String(sheetName || '').trim());
+  // 「Sheet1」「새 매물」「새 매물 (2)」 같은 틀 이름이면 소재지로 파일 이름을 지음(1바퀴 반박 G18)
+  const generic = /^((sheet|시트)\s*\d*|새\s*매물(\s*\(\d+\))?)$/i.test(String(sheetName || '').trim());
   const raw = (!generic && sheetName) || place || sheetName || '매물';
   return String(raw).replace(/[\\/:*?"<>|]/g, '').trim() || '매물';
 }
 
+// 수익률표가 아닌 시트(「카드그림」·빈 시트 등) = 매매가격 칸도 방 표 머리줄도 없음
+function 표없는시트(sheetName, d) {
+  if (sheetName === '카드그림') return true;
+  return d.price == null && !d.rooms.length &&
+    (d.errors || []).some(e => /「매매가격」 칸을 못 찾았어요/.test(e)) &&
+    (d.errors || []).some(e => /방 표 머리줄/.test(e));
+}
+
 function applySheetData({ sheetId, sheetName, d, syncText, mode = 'ok', flash = false }) {
-  const defaults = 계산.기본고름(d);
-  const picks = loadSheetPicks(sheetId, defaults);
+  // 표가 없는 시트로 옮기면 빨간 글 대신 안내만 하고 앞 카드는 그대로 둠(1바퀴 반박 G17)
+  if (current && current.sheetId !== sheetId && 표없는시트(sheetName, d)) {
+    setMessages([['warn', '「' + sheetName + '」 시트엔 수익률표가 없어요 · 아래는 「' + current.sheetName + '」 카드예요. 수익률표 시트를 누르면 바뀌어요.']]);
+    setStatus({ sheetName, roomCount: null, syncText: '앞 카드 보는 중', mode: 'demo' });
+    return;
+  }
+  const touched = loadSheetPicks(sheetId);
+  const picks = 고름정하기(d, touched);
   const name = makeCleanName(sheetName, d.place);
-  current = { sheetId, sheetName, name, d, picks };
+  const 표없음 = 표없는시트(sheetName, d);
+  current = { sheetId, sheetName, name, d, picks, touched, 표없음 };
 
   const usable = d.price > 0 && d.rooms.length > 0;
   const msgs = [];
-  for (const err of d.errors || []) msgs.push([usable ? 'warn' : 'err', err]);
+  if (표없음) msgs.push(['warn', '이 시트엔 수익률표가 없어요 · 수익률표 시트를 누르면 카드가 나와요']);
+  else for (const err of d.errors || []) msgs.push([usable ? 'warn' : 'err', err]);
   if (usable) {
     for (const w of d.warns || []) msgs.push(['warn', w]);
   }
   setMessages(msgs);
   setStatus({
     sheetName,
-    roomCount: d.rooms.length,
-    syncText: usable ? syncText : '표 확인 필요',
-    mode: usable ? mode : 'err',
+    roomCount: 표없음 ? null : d.rooms.length,
+    syncText: usable ? syncText : 표없음 ? '수익률표 없음' : '표 확인 필요',
+    mode: usable ? mode : 표없음 ? 'demo' : 'err',
     flash
   });
   그리기();
@@ -2012,7 +2379,8 @@ async function readActiveExcelSheet() {
     const sheet = context.workbook.worksheets.getActiveWorksheet();
     sheet.load(['id', 'name']);
     let used = null;
-    const hasNullObj = typeof sheet.getUsedRangeOrNullObject === 'function';
+    // office.js 는 함수를 늘 갖고 있어서 typeof 로는 못 가림 → 엑셀 판이 1.4 를 아는지로 가림(1바퀴 반박 G12)
+    const hasNullObj = hasExcelApi('1.4') && typeof sheet.getUsedRangeOrNullObject === 'function';
     try {
       used = hasNullObj ? sheet.getUsedRangeOrNullObject(true) : sheet.getUsedRange();
       used.load(hasNullObj ? ['values', 'rowIndex', 'columnIndex', 'isNullObject'] : ['values', 'rowIndex', 'columnIndex']);
@@ -2034,11 +2402,21 @@ async function readActiveExcelSheet() {
     try {
       await context.sync();
     } catch (e) {
-      // 빈 시트에서 getUsedRange()가 ItemNotFound 던질 때 시트 정보만 다시 읽음
-      const sheetOnly = context.workbook.worksheets.getActiveWorksheet();
-      sheetOnly.load(['id', 'name']);
-      await context.sync();
-      return { id: sheetOnly.id || sheetOnly.name, name: sheetOnly.name || '시트', values: [], rowIndex: 0, columnIndex: 0, mergedAreas: [] };
+      // 옛 엑셀이 모르는 기능 때문에 막혔으면 가장 기본 읽기(getUsedRange)로 한 번 더 ·
+      // 그래도 막히면(빈 시트 = ItemNotFound) 시트 정보만 다시 읽음
+      const s2 = context.workbook.worksheets.getActiveWorksheet();
+      s2.load(['id', 'name']);
+      try {
+        const u2 = s2.getUsedRange();
+        u2.load(['values', 'rowIndex', 'columnIndex']);
+        await context.sync();
+        return { id: s2.id || s2.name, name: s2.name || '시트', values: u2.values || [], rowIndex: u2.rowIndex || 0, columnIndex: u2.columnIndex || 0, mergedAreas: [] };
+      } catch (e2) {
+        const sheetOnly = context.workbook.worksheets.getActiveWorksheet();
+        sheetOnly.load(['id', 'name']);
+        await context.sync();
+        return { id: sheetOnly.id || sheetOnly.name, name: sheetOnly.name || '시트', values: [], rowIndex: 0, columnIndex: 0, mergedAreas: [] };
+      }
     }
 
     const sheetId = sheet.id || sheet.name;
@@ -2206,6 +2584,7 @@ function enterOutsideDemo() {
 
 async function enterExcelMode() {
   inExcel = true;
+  current = null; // 늦게 엑셀로 바뀐 경우 예시 카드를 「앞 카드」로 남기지 않음
   $('outsideBanner').hidden = true;
   enableAutoShow();
   await refreshFromExcel(true, '방금 읽음 ✓');
@@ -2214,15 +2593,21 @@ async function enterExcelMode() {
 
 // ── 시작: Office.onReady (오프라인/밖 브라우저 폴백 포함) ──
 let booted = false;
+let excelBooted = false;
 function boot(info) {
-  if (booted) return;
-  booted = true;
-  ensureLogoDataUrl().then(() => { if (current) 그리기(); });
-  if (info && typeof Office !== 'undefined' && Office.HostType && info.host === Office.HostType.Excel) {
-    enterExcelMode();
-  } else {
-    enterOutsideDemo();
+  const isExcel = Boolean(info && typeof Office !== 'undefined' && Office.HostType && info.host === Office.HostType.Excel);
+  // 엑셀 준비가 2.5초보다 늦어 예시로 먼저 떴어도, 늦게 온 엑셀 신호면 엑셀 모드로 바꿈(1바퀴 반박 G11)
+  if (isExcel) {
+    if (excelBooted) return;
+    excelBooted = true;
+  } else if (booted) {
+    return;
   }
+  const first = !booted;
+  booted = true;
+  if (first) ensureLogoDataUrl().then(() => { if (current) 그리기(); });
+  if (isExcel) enterExcelMode();
+  else enterOutsideDemo();
 }
 
 if (typeof Office !== 'undefined' && typeof Office.onReady === 'function') {
