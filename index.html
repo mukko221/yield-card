@@ -1,1 +1,2239 @@
-<!doctype html><meta charset="utf-8"><title>수익률 카드</title><p>준비 중</p>
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>수익률 카드</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const 합 = (방들, 키) => 방들.reduce((값, 방) => 값 + (방[키] || 0), 0);
+  const 숫자 = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 20 });
+  const 층이름 = 층 => 층 > 0 ? 층 + 'F' : 층 < 0 ? 'B' + (-층) : '기타';
+
+  function 층묶기(방들) {
+    const 층별 = new Map();
+    for (const 방 of 방들) {
+      if (!층별.has(방.floor)) 층별.set(방.floor, []);
+      층별.get(방.floor).push(방);
+    }
+    return Array.from(층별.entries()).sort(([왼쪽], [오른쪽]) => 오른쪽 - 왼쪽);
+  }
+
+  function 월세조건(d, 주인방) {
+    return {
+      보증금: d.monthlyDep ?? 주인방?.dep ?? 0,
+      월세: d.monthlyRent ?? 주인방?.rent ?? 0
+    };
+  }
+
+  function 기본고름(d) {
+    const 주인방 = d.rooms.find(방 => 방.owner);
+    const { 보증금, 월세 } = 월세조건(d, 주인방);
+    const 융자 = d.loan > 0 && d.rate > 0;
+    return { 주인세대: Boolean(주인방), 실거주: true, 월세: 보증금 > 0 || 월세 > 0, 전세: d.jeonseDep > 0, 융자, 무융자: 융자 };
+  }
+
+  // 계약의 아래 문구만 여기서 만들고, 카드의 금액과 수익률은 숫자로 넘긴다.
+  function 임대문구(보증금, 월세, 월세표시) {
+    return '보 ' + 숫자.format(보증금) + (월세표시 ? ' / 월 ' + 숫자.format(월세) : '');
+  }
+
+  function 융자문구(금액, 금리) {
+    const 양수금액 = Math.abs(금액);
+    const 억 = Math.trunc(양수금액 / 10000);
+    const 만 = Math.trunc(양수금액) % 10000;
+    const 소수 = 숫자.format(양수금액).split('.')[1];
+    const 만글 = 숫자.format(만) + (소수 ? '.' + 소수 : '') + '만';
+    const 금액글 = 억 ? 숫자.format(억) + '억' + (만 || 소수 ? ' ' + 만글 : '') : 만글;
+    const 금리값 = Math.round(금리 * 10000) / 100;
+    const 금리글 = Number.isInteger(금리값 * 10) ? 금리값.toFixed(1) : String(금리값);
+    return '융자 ' + (금액 < 0 ? '-' : '') + 금액글 + ' · 금리 ' + 금리글 + '%';
+  }
+
+  function 임대층(번호, 방들, 주인세대) {
+    const 임대방 = 주인세대 ? 방들.filter(방 => !방.owner) : 방들;
+    const 구성 = new Map();
+    let 전세 = 0;
+    let 공실 = 0;
+    for (const 방 of 임대방) {
+      const 구분 = 방.type && !(방.owner && /^주인\s*(세대)?$/.test(방.type)) ? 방.type : '방';
+      구성.set(구분, (구성.get(구분) || 0) + 1);
+      const 전세방 = 방.owner ? (방.dep > 0 && 방.rent === 0) || /전세/.test(방.note) : 방.jeonse;
+      const 공실방 = 방.owner ? 방.dep === 0 && 방.rent === 0 : 방.vacant;
+      if (전세방) 전세++;
+      if (공실방) 공실++;
+    }
+    return {
+      이름: 층이름(번호),
+      주인세대: 주인세대 && 임대방.length < 방들.length,
+      보증금: 합(임대방, 'dep'),
+      월세: 합(임대방, 'rent'),
+      값없음: 공실 === 임대방.length,
+      구성: Array.from(구성),
+      전세,
+      공실,
+      세대: 방들.length
+    };
+  }
+
+  function 보기만들기(d, 고름, 로고) {
+    const 주인방 = d.rooms.find(방 => 방.owner);
+    const 임대방 = 고름.주인세대 ? d.rooms.filter(방 => !방.owner) : d.rooms;
+    const 기본보증금 = 합(임대방, 'dep');
+    const 기본월세 = 합(임대방, 'rent');
+    const 월세 = 고름.주인세대 ? 월세조건(d, 주인방) : { 보증금: 0, 월세: 0 };
+    const 금액 = 고름.융자 ? d.loan : 0;
+    const 금리 = 고름.융자 ? d.rate : 0;
+    const 월이자 = 금액 * 금리 / 12;
+    const 머리줄 = 고름.주인세대 && 고름.융자 && 고름.무융자;
+
+    function 경우(종류, 이름, 아래, 주인보증금, 주인월세, 융자금액, 융자이자) {
+      const 총보증금 = 기본보증금 + 주인보증금;
+      const 총월세 = 기본월세 + 주인월세;
+      const 실투자금 = d.price - 융자금액 - 총보증금;
+      const 월순수익 = 총월세 - 융자이자;
+      const 연순수익 = 월순수익 * 12;
+      const 무융자투자금 = d.price - 총보증금;
+      return {
+        종류, 이름, 아래, 실투자금, 총보증금, 총월세, 월순수익, 연순수익,
+        수익률: 실투자금 > 0 ? 연순수익 / 실투자금 * 100 : null,
+        무융자수익률: 머리줄 && 무융자투자금 !== 0 ? 총월세 * 12 / 무융자투자금 * 100 : null
+      };
+    }
+
+    const 카드 = [];
+    if (고름.주인세대) {
+      if (고름.실거주) 카드.push(경우('실거주', '실거주시', null, 0, 0, 금액, 월이자));
+      if (고름.월세) {
+        카드.push(경우('월세', '월세시', 임대문구(월세.보증금, 월세.월세, true), 월세.보증금, 월세.월세, 금액, 월이자));
+      }
+      if (고름.전세 && d.jeonseDep > 0) {
+        const 전세월세 = d.jeonseRent ?? 0;
+        카드.push(경우('전세', '전세시', 임대문구(d.jeonseDep, 전세월세, 전세월세 !== 0), d.jeonseDep, 전세월세, 금액, 월이자));
+      }
+      if (!카드.length) throw new Error('실거주시, 월세시, 전세시 중 하나 이상을 켜 주세요');
+    } else {
+      if (고름.융자) 카드.push(경우('융자', '융자시', 융자문구(금액, 금리), 0, 0, 금액, 월이자));
+      if (!고름.융자 || 고름.무융자) 카드.push(경우('무융자', '무융자시', '대출 없이 매입', 0, 0, 0, 0));
+    }
+
+    const 층 = 층묶기(d.rooms).map(([번호, 방들]) => 임대층(번호, 방들, 고름.주인세대));
+    return {
+      로고,
+      매도가격: d.price,
+      총보증금: 기본보증금 + 월세.보증금,
+      최대월세: 기본월세 + 월세.월세,
+      융자: { 켬: 고름.융자, 금액, 금리, 월이자 },
+      머리줄,
+      주인선: 고름.주인세대 && Boolean(주인방),
+      층요약: 층.length + '층 · ' + d.rooms.length + '세대',
+      층,
+      카드
+    };
+  }
+
+  function 방표만들기(d, 로고) {
+    return {
+      로고,
+      세대: d.rooms.length,
+      보증금합: 합(d.rooms, 'dep'),
+      월세합: 합(d.rooms, 'rent'),
+      층: 층묶기(d.rooms).map(([번호, 방들]) => ({
+        이름: 층이름(번호),
+        주인세대: 방들.some(방 => 방.owner),
+        방: 방들.map(({ ho, type, dep, rent, owner, jeonse, vacant }) => ({
+          호: ho, 구분: type, 보증금: dep, 월세: rent, 주인세대: owner, 전세: jeonse, 공실: vacant
+        }))
+      }))
+    };
+  }
+
+  const 수익률계산 = { 기본고름, 보기만들기, 방표만들기 };
+  if (typeof window !== 'undefined') window.수익률계산 = 수익률계산;
+  if (typeof module !== 'undefined') module.exports = 수익률계산;
+})();
+
+</script>
+<script>
+(function (root) {
+  'use strict';
+
+  // XML 직렬화(<style>) 안전을 위해 CSS 안에 '<' · '&' 를 쓰지 않음
+  const CSS = [
+    ".card{position:relative;width:1920px;height:1080px;padding:48px 72px;background:#191715;color:#f6f1e8;font-family:'CardSans','Malgun Gothic',sans-serif;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;-webkit-font-smoothing:antialiased;}",
+    ".card *{box-sizing:border-box;}",
+    ".card .serif{font-family:'CardSerif','CardSans',serif;}",
+    ".card h1,.card h2{margin:0;}",
+
+    /* ── 위 칸 + 왼쪽 로고 ── */
+    ".card .kpi-strip{height:164px;padding-bottom:14px;display:flex;align-items:stretch;border-bottom:1px solid rgba(235,226,210,0.14);margin-bottom:36px;flex-shrink:0;}",
+    ".card .brand-logo{width:230px;padding-right:18px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}",
+    ".card .brand-photo{display:block;height:150px;width:auto;max-width:212px;object-fit:contain;}",
+    ".card .kpi-logo-sep{width:1px;height:126px;align-self:center;background:rgba(212,180,124,0.34);flex-shrink:0;}",
+    ".card .kpi-group{flex:1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;min-width:0;}",
+    ".card .kpi-group.kpi-3{grid-template-columns:repeat(3,minmax(0,1fr));}",
+    ".card .kpi-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:0 12px;text-align:center;min-width:0;}",
+    ".card .kpi-item + .kpi-item::before{content:'';position:absolute;left:0;top:10px;bottom:14px;width:1px;background:rgba(235,226,210,0.14);}",
+    ".card .kpi-label{font-size:24px;font-weight:500;color:#a69d92;line-height:1.25;margin-bottom:6px;white-space:nowrap;}",
+    ".card .kpi-value{font-family:'CardSerif','CardSans',serif;font-size:68px;font-weight:700;color:#faf5ec;line-height:1.1;letter-spacing:-0.02em;white-space:nowrap;}",
+    ".card .kpi-value .u{font-size:0.5em;font-weight:600;color:#d8cfc1;margin-left:4px;}",
+    ".card .kpi-sub{font-size:24px;font-weight:500;color:#d4b47c;line-height:1.2;margin-top:6px;white-space:nowrap;}",
+
+    /* ── 아래 본문: 왼쪽 건물 단면 + 연결선 + 오른쪽 경우 카드 ── */
+    ".card .body-grid{position:relative;height:784px;display:grid;grid-template-columns:490px 44px 1242px;align-items:stretch;}",
+
+    /* ── 왼쪽 층별 임대 내역 ── */
+    ".card .building-col{display:flex;flex-direction:column;height:784px;min-width:0;}",
+    ".card .building-head{height:36px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-shrink:0;min-width:0;}",
+    ".card .building-title{margin:0;font-size:28px;font-weight:700;color:#efe9df;line-height:1.2;letter-spacing:-0.01em;white-space:nowrap;}",
+    ".card .building-unit-note{font-size:24px;font-weight:400;color:#968d82;line-height:1.2;white-space:nowrap;}",
+    ".card .floors{display:flex;flex-direction:column;gap:15.75px;height:738px;}",
+    ".card .floors.cnt-1{justify-content:center;}",
+    ".card .floors.cnt-1 .floor-slab{flex:0 0 200px;}",
+    ".card .floors.cnt-2{gap:24px;justify-content:center;}",
+    ".card .floors.cnt-2 .floor-slab{flex:0 0 180px;}",
+    ".card .floors.cnt-3{gap:20px;}",
+    ".card .floors.cnt-4{gap:16px;}",
+    ".card .floors.dense{gap:11px;}",
+    ".card .floors.dense .floor-slab{row-gap:4px;}",
+    ".card .floors.dense .floor-tag{font-size:28px;}",
+    ".card .floors.dense .rent-val{font-size:34px;}",
+    ".card .floors.dense .dep{min-width:140px;}",
+    ".card .floors.dense .unit,.card .floors.dense .lab{font-size:22px;}",
+    ".card .floors.dense .floor-comp{font-size:22px;}",
+    ".card .floors.xdense{gap:8px;}",
+    ".card .floors.xdense .floor-slab{row-gap:3px;padding:0 18px;}",
+    ".card .floors.xdense .floor-tag{font-size:26px;}",
+    ".card .floors.xdense .rent-val{font-size:30px;}",
+    ".card .floors.xdense .dep{min-width:126px;}",
+    ".card .floors.xdense .rent-sep{width:24px;}",
+    ".card .floors.xdense .unit,.card .floors.xdense .lab{font-size:22px;}",
+    ".card .floors.xdense .floor-comp{font-size:22px;}",
+
+    ".card .floor-slab{flex:1 1 0;min-height:0;background:#23201d;border-radius:10px;overflow:hidden;padding:0 22px;display:grid;grid-template-columns:58px minmax(0,1fr);grid-template-rows:auto auto;row-gap:8px;align-content:center;}",
+    ".card .floor-tag{grid-row:1 / 3;align-self:center;font-size:30px;font-weight:700;color:#b7a280;white-space:nowrap;line-height:1;}",
+    ".card .rent-val{font-size:40px;font-weight:700;color:#faf5ec;line-height:1.1;letter-spacing:-0.01em;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:0;}",
+    ".card .rent-val.tight .dep{min-width:0;}",
+    ".card .rent-sep{display:inline-block;width:28px;text-align:center;font-weight:300;color:#7d746a;}",
+    ".card .dep{display:inline-block;min-width:154px;text-align:right;}",
+    ".card .mon{display:inline-block;text-align:left;}",
+    ".card .unit{font-size:24px;font-weight:500;color:#a39a8e;margin-left:3px;}",
+    ".card .lab{display:inline-block;font-size:24px;font-weight:400;color:#a39a8e;margin-right:5px;}",
+    ".card .floor-comp{font-size:24px;font-weight:400;color:#a39a8e;line-height:1.2;white-space:nowrap;min-width:0;}",
+    ".card .comp-dot{color:#6b635a;margin:0 8px;}",
+    ".card .comp-tag{color:#d4b47c;}",
+
+    /* ── 가운데 주인세대 연결선 ── */
+    ".card .connector-col{width:44px;height:784px;}",
+    ".card .connector-svg{display:block;width:44px;height:784px;}",
+
+    /* ── 오른쪽 경우 카드 묶음 ── */
+    ".card .scenarios-col{display:flex;flex-direction:column;height:784px;min-width:0;}",
+    ".card .loan-head{height:36px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-shrink:0;min-width:0;}",
+    ".card .lh-note{font-size:24px;color:#968d82;white-space:nowrap;display:flex;align-items:baseline;min-width:0;}",
+    ".card .lh-note b{font-size:28px;font-weight:700;color:#d4b47c;margin:0 0 0 8px;letter-spacing:-0.01em;}",
+    ".card .lh-dot{margin:0 14px;color:#5f584f;}",
+
+    ".card .scenarios-list{flex:1;min-height:0;display:flex;flex-direction:column;gap:26px;}",
+    ".card .scenarios-col.has-head .scenarios-list{gap:24px;}",
+    ".card .scenarios-list.cnt-1{justify-content:center;}",
+
+    /* ── 3장 기본 카드 (F2 · FL3) ── */
+    ".card .scenario-card{height:244px;flex-shrink:0;border-radius:12px;overflow:hidden;display:grid;grid-template-columns:10px 242px 254px 462px 274px;align-items:center;}",
+    ".card .scenarios-col.has-head .scenario-card{height:230px;}",
+
+    ".card .sc-live{background:#f3f6f3;}",
+    ".card .sc-monthly{background:#f8f3f4;}",
+    ".card .sc-jeonse{background:#f2f5f8;}",
+    ".card .sc-loan{background:#f6f3ee;}",
+    ".card .sc-cash{background:#f2f4f6;}",
+
+    ".card .sc-bar{height:100%;}",
+    ".card .sc-live .sc-bar{background:#1b5640;}",
+    ".card .sc-monthly .sc-bar{background:#782542;}",
+    ".card .sc-jeonse .sc-bar{background:#1e497e;}",
+    ".card .sc-loan .sc-bar{background:#9a7444;}",
+    ".card .sc-cash .sc-bar{background:#3f4d5e;}",
+
+    ".card .sc-head{padding:0 8px 0 30px;display:flex;flex-direction:column;justify-content:center;min-width:0;}",
+    ".card .sc-name{font-size:56px;font-weight:700;line-height:1.15;letter-spacing:-0.02em;white-space:nowrap;}",
+    ".card .sc-live .sc-name{color:#1b5640;}",
+    ".card .sc-monthly .sc-name{color:#782542;}",
+    ".card .sc-jeonse .sc-name{color:#1e497e;}",
+    ".card .sc-loan .sc-name{color:#5e4426;}",
+    ".card .sc-cash .sc-name{color:#2f3c4b;}",
+    ".card .sc-sub{font-size:24px;font-weight:500;color:#5d5750;line-height:1.25;margin-top:10px;white-space:nowrap;}",
+
+    ".card .sc-invest{align-self:stretch;margin:30px 0;padding:0 12px 0 22px;border-left:1px solid rgba(25,22,20,0.12);display:flex;flex-direction:column;justify-content:flex-start;min-width:0;}",
+    ".card .sc-metrics{align-self:stretch;margin:30px 0;border-left:1px solid rgba(25,22,20,0.12);align-content:start;padding:0 12px 0 26px;display:grid;grid-template-columns:minmax(0,204px) minmax(0,204px);justify-content:start;gap:16px 20px;min-width:0;}",
+    ".card .sc-yield{align-self:stretch;margin:30px 0;border-left:1px solid rgba(25,22,20,0.12);padding:0 32px 0 20px;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-start;min-width:0;}",
+
+    ".card .scenarios-col.has-head .sc-invest,.card .scenarios-col.has-head .sc-metrics{margin:24px 0;}",
+    ".card .scenarios-col.has-head .sc-yield{margin:20px 0;}",
+
+    ".card .metric-cell{display:flex;flex-direction:column;min-width:0;}",
+    ".card .metric-label{font-size:24px;font-weight:500;color:#6b645c;line-height:1.2;margin-bottom:4px;white-space:nowrap;}",
+    ".card .metric-value{font-size:42px;font-weight:700;color:#191614;line-height:1.15;letter-spacing:-0.02em;white-space:nowrap;}",
+    ".card .metric-value .u{font-size:0.6em;font-weight:600;color:#4a443d;margin-left:2px;}",
+
+    ".card .yield-label{font-size:24px;font-weight:600;line-height:1.2;margin-bottom:4px;white-space:nowrap;}",
+    ".card .sc-live .yield-label{color:#366956;}",
+    ".card .sc-monthly .yield-label{color:#8b425b;}",
+    ".card .sc-jeonse .yield-label{color:#3b5f8c;}",
+    ".card .sc-loan .yield-label{color:#8a6a40;}",
+    ".card .sc-cash .yield-label{color:#546375;}",
+
+    ".card .yield-value{font-family:'CardSerif','CardSans',serif;font-size:90px;margin-top:14px;font-weight:700;line-height:0.96;letter-spacing:-0.03em;white-space:nowrap;}",
+    ".card .has-base .yield-value{margin-top:4px;}",
+    ".card .sc-live .yield-value{color:#1b5640;}",
+    ".card .sc-monthly .yield-value{color:#782542;}",
+    ".card .sc-jeonse .yield-value{color:#1e497e;}",
+    ".card .sc-loan .yield-value{color:#5e4426;}",
+    ".card .sc-cash .yield-value{color:#2f3c4b;}",
+
+    ".card .pct{font-size:0.5em;margin-left:4px;}",
+    ".card .yield-base{margin-top:8px;padding-top:6px;border-top:1px solid rgba(25,22,20,0.14);display:flex;align-items:baseline;gap:12px;line-height:1.1;white-space:nowrap;}",
+    ".card .yb-label{font-size:24px;font-weight:500;color:#6b645c;}",
+    ".card .yb-val{font-size:34px;font-weight:700;color:#3d3833;letter-spacing:-0.02em;}",
+    ".card .yb-val .pct{font-size:22px;margin-left:2px;}",
+
+    /* ── 2장 · 1장 카드 (F3 · F4) ── */
+    ".card .scenario-card.two{height:379px;grid-template-columns:10px minmax(0,1fr);align-items:stretch;}",
+    ".card .scenarios-col.has-head .scenario-card.two{height:357px;}",
+    ".card .scenario-card.two.one{height:430px;}",
+    ".card .scenarios-col.has-head .scenario-card.two.one{height:410px;}",
+    ".card .two-body{padding:42px 52px 46px 48px;display:flex;flex-direction:column;justify-content:space-between;min-width:0;}",
+    ".card .scenarios-col.has-head .two-body{padding:32px 52px 34px 48px;}",
+    ".card .two-top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;min-width:0;}",
+    ".card .two-name{display:flex;flex-direction:column;gap:12px;padding-top:4px;min-width:0;}",
+    ".card .two .sc-name{font-size:62px;line-height:1.05;}",
+    ".card .two .sc-sub{font-size:26px;margin-top:0;}",
+    ".card .two-yield{display:flex;flex-direction:column;align-items:flex-end;flex-shrink:0;}",
+    ".card .two-yield .yield-label{font-size:26px;margin-bottom:2px;}",
+    ".card .two-yield .yield-value{font-size:124px;line-height:0.92;margin-top:0;}",
+    ".card .two.has-base .two-yield .yield-value{font-size:100px;}",
+    ".card .two.has-base .yield-base{margin-top:8px;padding-top:6px;}",
+    ".card .two-row{display:flex;justify-content:space-between;gap:20px;padding-top:28px;border-top:1px solid rgba(25,22,20,0.12);min-width:0;}",
+    ".card .scenarios-col.has-head .two-row{padding-top:22px;}",
+    ".card .two .metric-label{font-size:26px;margin-bottom:6px;}",
+    ".card .two .metric-value{font-size:46px;}",
+
+    /* ── 방 표 카드 (.card.rooms · 틀_1차.html 그대로 + 22px 하한) ── */
+    ".card .rt-titlebox{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding:0 24px 0 40px;}",
+    ".card .rt-title{font-size:52px;font-weight:700;color:#faf5ec;line-height:1.15;letter-spacing:-0.02em;white-space:nowrap;}",
+    ".card .rt-sub{font-size:24px;font-weight:400;color:#968d82;line-height:1.2;margin-top:10px;white-space:nowrap;}",
+    ".card .rt-kpis{display:flex;align-items:stretch;flex-shrink:0;}",
+    ".card .rt-kpis .kpi-item{padding:0 36px;justify-content:center;}",
+    ".card .rt-kpis .kpi-value{font-size:60px;}",
+    ".card .rt-floors{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;}",
+    ".card .rt-floor{min-height:0;overflow:hidden;background:#23201d;border-radius:10px;display:grid;grid-template-columns:104px minmax(0,1fr);align-items:center;padding:14px 20px 14px 0;}",
+    ".card .rt-floor.owner{background:#2b251e;box-shadow:inset 5px 0 0 #d4b47c;}",
+    ".card .rt-tag{font-size:32px;font-weight:700;color:#b7a280;text-align:center;white-space:nowrap;}",
+    ".card .rt-floor.owner .rt-tag{color:#d4b47c;}",
+    ".card .rt-rooms{display:grid;row-gap:14px;min-width:0;}",
+    ".card .rt-room{padding:0 26px;border-left:1px solid rgba(235,226,210,0.10);min-width:0;}",
+    ".card .rt-top{display:flex;align-items:center;gap:10px;white-space:nowrap;line-height:1.2;}",
+    ".card .rt-no{font-size:28px;font-weight:500;color:#a39a8e;}",
+    ".card .rt-type{font-size:28px;font-weight:400;color:#d7d0c5;}",
+    ".card .rt-room.owner .rt-type{color:#efd298;font-weight:600;}",
+    ".card .rt-badge{font-size:24px;font-weight:400;color:#d9bd88;background:rgba(212,180,124,0.14);padding:1px 8px 2px;border-radius:5px;line-height:1.18;}",
+    ".card .rt-val{font-size:46px;font-weight:700;color:#faf5ec;line-height:1.15;letter-spacing:-0.02em;margin-top:6px;white-space:nowrap;}",
+    ".card .rt-floors.s-m .rt-val{font-size:40px;}",
+    ".card .rt-floors.s-m .rt-no,.card .rt-floors.s-m .rt-type{font-size:26px;}",
+    ".card .rt-floors.s-s{gap:10px;}",
+    ".card .rt-floors.s-s .rt-floor{padding-top:8px;padding-bottom:8px;}",
+    ".card .rt-floors.s-s .rt-rooms{row-gap:14px;}",
+    ".card .rt-floors.s-s .rt-val{font-size:32px;margin-top:2px;}",
+    ".card .rt-floors.s-s .rt-no,.card .rt-floors.s-s .rt-type{font-size:24px;}",
+    ".card .rt-floors.s-xs{gap:8px;}",
+    ".card .rt-floors.s-xs .rt-floor{padding-top:6px;padding-bottom:6px;}",
+    ".card .rt-floors.s-xs .rt-rooms{row-gap:4px;}",
+    ".card .rt-floors.s-xs .rt-val{font-size:26px;margin-top:0;}",
+    ".card .rt-floors.s-xs .rt-no,.card .rt-floors.s-xs .rt-type,.card .rt-floors.s-xs .rt-badge{font-size:22px;}",
+    ".card .rt-floors.s-xs .rt-tag{font-size:26px;}"
+  ].join('\n');
+
+  // ── 글자·숫자 꾸미기 ──
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function comma(n) {
+    return Math.round(n).toLocaleString('ko-KR');
+  }
+
+  function fmtNumWithDec(val) {
+    const fixed = val.toFixed(2).replace(/\.?0+$/, '');
+    const parts = fixed.split('.');
+    const intStr = Number(parts[0]).toLocaleString('ko-KR');
+    return parts.length > 1 ? intStr + '.' + parts[1] : intStr;
+  }
+
+  // 위 칸 억/만 HTML: 35억, 2.95억, 2.5억, 8,500만
+  function fmtKpiEokHtml(v) {
+    const n = Math.round(v || 0);
+    if (n === 0) return '0<span class="u">만</span>';
+    const neg = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    if (abs < 10000) return neg + abs.toLocaleString('ko-KR') + '<span class="u">만</span>';
+    return neg + fmtNumWithDec(abs / 10000) + '<span class="u">억</span>';
+  }
+
+  // 위 칸 월세/이자 HTML: 625만, 2,005만 (1억 넘으면 1억 2,000만)
+  function fmtKpiManHtml(v) {
+    const n = Math.round(v || 0);
+    if (n === 0) return '0<span class="u">만</span>';
+    const neg = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    if (abs < 10000) return neg + abs.toLocaleString('ko-KR') + '<span class="u">만</span>';
+    const eok = Math.floor(abs / 10000);
+    const man = abs % 10000;
+    return neg + eok.toLocaleString('ko-KR') + '<span class="u">억</span>' +
+      (man ? ' ' + man.toLocaleString('ko-KR') + '<span class="u">만</span>' : '');
+  }
+
+  // 카드 안 숫자 HTML: 17억 5,500만, 1,855만, 15억
+  function fmtMetricHtml(v) {
+    const n = Math.round(v || 0);
+    if (n === 0) return '0<span class="u">만</span>';
+    const neg = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    const eok = Math.floor(abs / 10000);
+    const man = abs % 10000;
+    if (eok) {
+      return neg + eok.toLocaleString('ko-KR') + '<span class="u">억</span>' +
+        (man ? ' ' + man.toLocaleString('ko-KR') + '<span class="u">만</span>' : '');
+    }
+    return neg + man.toLocaleString('ko-KR') + '<span class="u">만</span>';
+  }
+
+  // 글자만(머리줄·방표 위 칸): 15억, 2.95억, 625만, 4억 8,500만
+  function fmtEokPlain(v) {
+    const n = Math.round(v || 0);
+    if (n === 0) return '0만';
+    const neg = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    if (abs < 10000) return neg + abs.toLocaleString('ko-KR') + '만';
+    return neg + fmtNumWithDec(abs / 10000) + '억';
+  }
+
+  function fmtManPlain(v) {
+    const n = Math.round(v || 0);
+    if (n === 0) return '0';
+    const neg = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    const eok = Math.floor(abs / 10000);
+    const man = abs % 10000;
+    if (eok) {
+      return neg + eok.toLocaleString('ko-KR') + '억' + (man ? ' ' + man.toLocaleString('ko-KR') + '만' : '');
+    }
+    return neg + man.toLocaleString('ko-KR') + '만';
+  }
+
+  // 방 표 보증금: 500, 5,000, 1억, 1억 2,000
+  function fmtDepPlain(v) {
+    const n = Math.round(v || 0);
+    if (n < 10000) return n.toLocaleString('ko-KR');
+    const eok = Math.floor(n / 10000);
+    const man = n % 10000;
+    return eok.toLocaleString('ko-KR') + '억' + (man ? ' ' + man.toLocaleString('ko-KR') : '');
+  }
+
+  // 층별 임대 내역 보증금·월세: 1억 미만 1,500만원 / 10억 미만 12,900만원 / 10억 이상 123억 4,500만
+  function fmtFloorMoneyHtml(v) {
+    const n = Math.round(v || 0);
+    if (n >= 100000) {
+      const eok = Math.floor(n / 10000);
+      const man = n % 10000;
+      return eok.toLocaleString('ko-KR') + '<span class="unit">억</span>' +
+        (man ? ' ' + man.toLocaleString('ko-KR') + '<span class="unit">만</span>' : '');
+    }
+    return n.toLocaleString('ko-KR') + '<span class="unit">만원</span>';
+  }
+
+  function fmtRate(r) {
+    const pct = Math.round((r || 0) * 10000) / 100;
+    return (Number.isInteger(pct * 10) ? pct.toFixed(1) : String(pct)) + '%';
+  }
+
+  function fmtYieldHtml(y) {
+    if (y == null || !isFinite(y)) return '—';
+    return (Math.round(y * 10) / 10).toFixed(1) + '<span class="pct">%</span>';
+  }
+
+  function logoHtml(src) {
+    if (!src) return '<div class="brand-logo"></div>';
+    return '<div class="brand-logo"><img class="brand-photo" src="' + esc(src) + '" alt="" /></div>';
+  }
+
+  function kpiHtml(label, valHtml, sub) {
+    return '<div class="kpi-item">' +
+      '<div class="kpi-label">' + esc(label) + '</div>' +
+      '<div class="kpi-value">' + valHtml + '</div>' +
+      (sub ? '<div class="kpi-sub">' + esc(sub) + '</div>' : '') +
+      '</div>';
+  }
+
+  const KIND_META = {
+    '실거주': { cls: 'sc-live', line: '#4ea37e' },
+    '월세': { cls: 'sc-monthly', line: '#c26584' },
+    '전세': { cls: 'sc-jeonse', line: '#5c8ec9' },
+    '융자': { cls: 'sc-loan', line: '#c9a45c' },
+    '무융자': { cls: 'sc-cash', line: '#7c8fa6' }
+  };
+
+  function floorCompHtml(f) {
+    const parts = [];
+    const comp = Array.isArray(f.구성) ? f.구성 : [];
+    let hasOwnerInComp = false;
+    for (let i = 0; i < comp.length; i++) {
+      const name = String(comp[i][0] || '');
+      const cnt = comp[i][1];
+      if (name.indexOf('주인') >= 0) hasOwnerInComp = true;
+      parts.push(esc(name + ' ' + cnt));
+    }
+    if (f.주인세대 && !hasOwnerInComp) {
+      parts.push('주인세대 1');
+    }
+    if (f.전세 > 0) {
+      parts.push('<span class="comp-tag">전세 ' + esc(f.전세) + '</span>');
+    }
+    if (f.공실 > 0) {
+      parts.push('<span class="comp-tag">공실 ' + esc(f.공실) + '</span>');
+    }
+    if (f.세대 != null) {
+      parts.push(esc(f.세대 + '세대'));
+    }
+    return parts.join('<span class="comp-dot">·</span>');
+  }
+
+  function floorSlabHtml(f) {
+    let rentHtml;
+    if (f.값없음) {
+      rentHtml = '<span class="dep"><span class="lab">보</span>—</span><span class="rent-sep">/</span><span class="lab">월</span><span class="mon">—</span>';
+    } else {
+      const depN = Math.round(f.보증금 || 0);
+      const monN = Math.round(f.월세 || 0);
+      const depStr = depN >= 100000
+        ? fmtFloorMoneyHtml(depN)
+        : depN.toLocaleString('ko-KR');
+      const depUnit = depN >= 100000 ? '' : '<span class="unit">만원</span>';
+      const monStr = monN >= 100000
+        ? fmtFloorMoneyHtml(monN)
+        : monN.toLocaleString('ko-KR') + '<span class="unit">만원</span>';
+      rentHtml = '<span class="dep"><span class="lab">보</span>' + depStr + '</span>' + depUnit +
+        '<span class="rent-sep">/</span><span class="lab">월</span><span class="mon">' + monStr + '</span>';
+    }
+    return '<div class="floor-slab' + (f.주인세대 ? ' is-owner' : '') + '">' +
+      '<div class="floor-tag">' + esc(f.이름) + '</div>' +
+      '<div class="rent-val">' + rentHtml + '</div>' +
+      '<div class="floor-comp">' + floorCompHtml(f) + '</div>' +
+      '</div>';
+  }
+
+  function cardHtml(c, cardCount) {
+    const meta = KIND_META[c.종류] || KIND_META['융자'];
+    const hasBase = c.무융자수익률 != null && isFinite(c.무융자수익률);
+    const baseHtml = hasBase
+      ? '<div class="yield-base"><span class="yb-label">무융자</span><span class="yb-val">' + fmtYieldHtml(c.무융자수익률) + '</span></div>'
+      : '';
+
+    if (cardCount <= 2) {
+      const cls = 'scenario-card ' + meta.cls + ' two' + (cardCount === 1 ? ' one' : '') + (hasBase ? ' has-base' : '');
+      const metrics = [
+        ['실투자금', fmtMetricHtml(c.실투자금)],
+        ['총보증금', fmtMetricHtml(c.총보증금)],
+        ['총월세', fmtMetricHtml(c.총월세)],
+        ['월 순수익', fmtMetricHtml(c.월순수익)],
+        ['연 순수익', fmtMetricHtml(c.연순수익)]
+      ].map(function (m) {
+        return '<div class="metric-cell"><div class="metric-label">' + m[0] + '</div><div class="metric-value">' + m[1] + '</div></div>';
+      }).join('');
+
+      return '<div class="' + cls + '" data-line="' + meta.line + '">' +
+        '<div class="sc-bar"></div>' +
+        '<div class="two-body">' +
+          '<div class="two-top">' +
+            '<div class="two-name">' +
+              '<div class="sc-name">' + esc(c.이름) + '</div>' +
+              (c.아래 ? '<div class="sc-sub">' + esc(c.아래) + '</div>' : '') +
+            '</div>' +
+            '<div class="two-yield">' +
+              '<div class="yield-label">수익률</div>' +
+              '<div class="yield-value">' + fmtYieldHtml(c.수익률) + '</div>' +
+              baseHtml +
+            '</div>' +
+          '</div>' +
+          '<div class="two-row">' + metrics + '</div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    const cls3 = 'scenario-card ' + meta.cls + (hasBase ? ' has-base' : '');
+    const m4 = [
+      ['총보증금', fmtMetricHtml(c.총보증금)],
+      ['총월세', fmtMetricHtml(c.총월세)],
+      ['월 순수익', fmtMetricHtml(c.월순수익)],
+      ['연 순수익', fmtMetricHtml(c.연순수익)]
+    ].map(function (m) {
+      return '<div class="metric-cell"><div class="metric-label">' + m[0] + '</div><div class="metric-value">' + m[1] + '</div></div>';
+    }).join('');
+
+    return '<div class="' + cls3 + '" data-line="' + meta.line + '">' +
+      '<div class="sc-bar"></div>' +
+      '<div class="sc-head">' +
+        '<div class="sc-name">' + esc(c.이름) + '</div>' +
+        (c.아래 ? '<div class="sc-sub">' + esc(c.아래) + '</div>' : '') +
+      '</div>' +
+      '<div class="sc-invest">' +
+        '<div class="metric-label">실투자금</div>' +
+        '<div class="metric-value">' + fmtMetricHtml(c.실투자금) + '</div>' +
+      '</div>' +
+      '<div class="sc-metrics">' + m4 + '</div>' +
+      '<div class="sc-yield">' +
+        '<div class="yield-label">수익률</div>' +
+        '<div class="yield-value">' + fmtYieldHtml(c.수익률) + '</div>' +
+        baseHtml +
+      '</div>' +
+    '</div>';
+  }
+
+  function 수익률(v) {
+    const loanOn = !!(v.융자 && v.융자.켬);
+    const showLoanHead = !!(v.머리줄 && loanOn);
+    const fiveKpi = !showLoanHead && loanOn;
+
+    let kpis;
+    if (fiveKpi) {
+      kpis = kpiHtml('매도가격', fmtKpiEokHtml(v.매도가격)) +
+        kpiHtml('총보증금', fmtKpiEokHtml(v.총보증금)) +
+        kpiHtml('융자', fmtKpiEokHtml(v.융자.금액), '금리 ' + fmtRate(v.융자.금리)) +
+        kpiHtml('월 이자액', fmtKpiManHtml(v.융자.월이자)) +
+        kpiHtml('최대 월세', fmtKpiManHtml(v.최대월세));
+    } else {
+      kpis = kpiHtml('매도가격', fmtKpiEokHtml(v.매도가격)) +
+        kpiHtml('총보증금', fmtKpiEokHtml(v.총보증금)) +
+        kpiHtml('최대 월세', fmtKpiManHtml(v.최대월세));
+    }
+
+    const floors = Array.isArray(v.층) ? v.층 : [];
+    const fn = floors.length;
+    const floorCls = 'floors' + (fn >= 1 && fn <= 4 ? ' cnt-' + fn : '') + (fn >= 8 ? ' xdense' : fn >= 6 ? ' dense' : '');
+    const floorsHtml = floors.map(floorSlabHtml).join('');
+
+    const cards = Array.isArray(v.카드) ? v.카드 : [];
+    const cn = cards.length;
+    const cardsHtml = cards.map(function (c) { return cardHtml(c, cn); }).join('');
+
+    const loanHeadHtml = showLoanHead
+      ? '<div class="loan-head"><h2 class="building-title">수익률 계산 기준</h2>' +
+        '<div class="lh-note">' +
+          '<span class="lh-k">융자</span><b>' + esc(fmtEokPlain(v.융자.금액)) + '</b>' +
+          '<span class="lh-dot">·</span>' +
+          '<span class="lh-k">금리</span><b>' + esc(fmtRate(v.융자.금리)) + '</b>' +
+          '<span class="lh-dot">·</span>' +
+          '<span class="lh-k">월 이자</span><b>' + esc(fmtManPlain(v.융자.월이자)) + '</b>' +
+        '</div></div>'
+      : '';
+
+    const linkAttr = v.주인선 ? ' data-owner-link="1"' : ' data-owner-link="0"';
+
+    return '<div class="card roi"' + linkAttr + '>' +
+      '<div class="kpi-strip">' +
+        logoHtml(v.로고) +
+        '<div class="kpi-logo-sep"></div>' +
+        '<div class="kpi-group' + (fiveKpi ? '' : ' kpi-3') + '">' + kpis + '</div>' +
+      '</div>' +
+      '<div class="body-grid">' +
+        '<div class="building-col">' +
+          '<div class="building-head">' +
+            '<h2 class="building-title">층별 임대 내역</h2>' +
+            '<div class="building-unit-note">' + esc(v.층요약 || '') + '</div>' +
+          '</div>' +
+          '<div class="' + floorCls + '">' + floorsHtml + '</div>' +
+        '</div>' +
+        '<div class="connector-col">' +
+          '<svg class="connector-svg" viewBox="0 0 44 784" width="44" height="784" fill="none" xmlns="http://www.w3.org/2000/svg"></svg>' +
+        '</div>' +
+        '<div class="scenarios-col' + (showLoanHead ? ' has-head' : '') + '">' +
+          loanHeadHtml +
+          '<div class="scenarios-list cnt-' + cn + '">' + cardsHtml + '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function 방표(값) {
+    const floors = Array.isArray(값.층) ? 값.층 : [];
+    const maxN = Math.max(1, floors.reduce(function (m, f) {
+      return Math.max(m, (f.방 || []).length);
+    }, 0));
+    const cols = Math.max(4, maxN <= 6 ? maxN : maxN <= 12 ? Math.ceil(maxN / 2) : Math.ceil(maxN / 3));
+    const totalRows = floors.reduce(function (a, f) {
+      const len = (f.방 || []).length;
+      return a + Math.max(1, Math.ceil(len / cols));
+    }, 0);
+    const size = totalRows <= 5 ? 's-l' : totalRows <= 7 ? 's-m' : 's-s';
+
+    const kpis = kpiHtml('세대 수', esc((값.세대 != null ? 값.세대 : 0) + '세대')) +
+      kpiHtml('보증금 합계', esc(fmtManPlain(값.보증금합))) +
+      kpiHtml('월세 합계', esc(fmtManPlain(값.월세합)));
+
+    const flHtml = floors.map(function (f) {
+      const rooms = Array.isArray(f.방) ? f.방 : [];
+      const rows = Math.max(1, Math.ceil(rooms.length / cols));
+      const roomsHtml = rooms.map(function (r) {
+        let badge = '';
+        if (r.전세) badge = '<span class="rt-badge">전세</span>';
+        else if (r.공실) badge = '<span class="rt-badge">공실</span>';
+        const dep = r.보증금 || 0;
+        const rent = r.월세 || 0;
+        const val = r.공실 ? '—' : rent === 0 ? fmtDepPlain(dep) : fmtDepPlain(dep) + ' / ' + comma(rent);
+        return '<div class="rt-room' + (r.주인세대 ? ' owner' : '') + '">' +
+          '<div class="rt-top">' +
+            '<span class="rt-no">' + esc(r.호) + '</span>' +
+            '<span class="rt-type">' + esc(r.구분 || '') + '</span>' +
+            badge +
+          '</div>' +
+          '<div class="rt-val">' + esc(val) + '</div>' +
+        '</div>';
+      }).join('');
+      return '<div class="rt-floor' + (f.주인세대 ? ' owner' : '') + '" style="flex:' + rows + ' 1 0px">' +
+        '<div class="rt-tag">' + esc(f.이름) + '</div>' +
+        '<div class="rt-rooms" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + roomsHtml + '</div>' +
+      '</div>';
+    }).join('');
+
+    return '<div class="card rooms">' +
+      '<div class="kpi-strip">' +
+        logoHtml(값.로고) +
+        '<div class="kpi-logo-sep"></div>' +
+        '<div class="rt-titlebox">' +
+          '<h2 class="rt-title">호실별 임대 내역</h2>' +
+          '<div class="rt-sub">보증금 / 월세</div>' +
+        '</div>' +
+        '<div class="rt-kpis">' + kpis + '</div>' +
+      '</div>' +
+      '<div class="rt-floors ' + size + '">' + flHtml + '</div>' +
+    '</div>';
+  }
+
+  // ── 맞추기 도구 (offsetTop/offsetLeft 만 사용 · getBoundingClientRect 금지) ──
+  function shrink(box, targets, min) {
+    if (!box) return;
+    const list = targets.filter(Boolean);
+    if (!list.length) return;
+    for (let guard = 0; guard < 90 && box.scrollWidth > box.clientWidth + 1; guard++) {
+      let changed = false;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        const fs = parseFloat(getComputedStyle(t).fontSize);
+        if (fs > min) {
+          t.style.fontSize = Math.max(min, fs - 1) + 'px';
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+  }
+
+  function overflowY(els) {
+    for (let i = 0; i < els.length; i++) {
+      if (els[i].scrollHeight > els[i].clientHeight + 1) return true;
+    }
+    return false;
+  }
+
+  function topIn(el, root) {
+    let y = 0;
+    for (let e = el; e && e !== root; e = e.offsetParent) {
+      y += e.offsetTop;
+    }
+    return y;
+  }
+
+  function drawLinks(card) {
+    const svg = card.querySelector('.connector-svg');
+    if (!svg) return;
+    if (card.getAttribute('data-owner-link') === '0') {
+      svg.innerHTML = '';
+      return;
+    }
+    const grid = card.querySelector('.body-grid');
+    const own = card.querySelector('.floor-slab.is-owner');
+    const cards = Array.from(card.querySelectorAll('.scenario-card'));
+    if (!grid || !own || !cards.length) {
+      svg.innerHTML = '';
+      return;
+    }
+
+    const y0 = topIn(own, grid) + own.offsetHeight / 2;
+    const items = cards.map(function (c) {
+      const top = topIn(c, grid);
+      const h = c.offsetHeight;
+      return {
+        top: top,
+        h: h,
+        yc: top + h / 2,
+        color: c.getAttribute('data-line') || '#c9a45c'
+      };
+    });
+
+    items.sort(function (a, b) { return a.yc - b.yc; });
+    const n = items.length;
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      it.ys = Math.round((y0 + (i - (n - 1) / 2) * 8) * 10) / 10;
+      // 출발 높이가 카드 중앙 근처면 꺾지 않고 곧게
+      if (it.ys >= it.top + 38 && it.ys <= it.top + it.h - 38 && Math.abs(it.yc - it.ys) <= 30) {
+        it.ye = it.ys;
+      } else {
+        it.ye = Math.round(it.yc * 10) / 10;
+      }
+    }
+
+    // 위쪽·아래쪽 갈래를 각각 거리순으로 레인 배정 → 겹침·교차 0
+    const up = items.filter(function (it) { return it.ye < it.ys - 2; })
+      .sort(function (a, b) { return (a.ys - a.ye) - (b.ys - b.ye); });
+    const down = items.filter(function (it) { return it.ye > it.ys + 2; })
+      .sort(function (a, b) { return (a.ye - a.ys) - (b.ye - b.ys); });
+
+    const lanes3 = [28, 20, 12];
+    const lanes2 = [26, 14];
+    const lanes1 = [22];
+    function assignLanes(group) {
+      const L = group.length === 1 ? lanes1 : group.length === 2 ? lanes2 : lanes3;
+      for (let i = 0; i < group.length; i++) {
+        group[i].x = L[Math.min(i, L.length - 1)];
+      }
+    }
+    assignLanes(up);
+    assignLanes(down);
+
+    let out = '';
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const ys = it.ys;
+      const ye = it.ye;
+      const color = it.color;
+      let d;
+      if (Math.abs(ye - ys) < 2) {
+        d = 'M 3 ' + ys + ' L 39 ' + ys;
+      } else {
+        const x = it.x || 22;
+        const s = ye > ys ? 1 : -1;
+        const r = Math.min(8, Math.abs(ye - ys) / 2, x - 4, 38 - x);
+        d = 'M 3 ' + ys +
+          ' L ' + (x - r) + ' ' + ys +
+          ' Q ' + x + ' ' + ys + ' ' + x + ' ' + (ys + r * s) +
+          ' L ' + x + ' ' + (ye - r * s) +
+          ' Q ' + x + ' ' + ye + ' ' + (x + r) + ' ' + ye +
+          ' L 39 ' + ye;
+      }
+      const yt = Math.abs(ye - ys) < 2 ? ys : ye;
+      out += '<circle cx="2.5" cy="' + ys + '" r="2.2" fill="' + color + '"/>' +
+        '<path d="' + d + '" stroke="' + color + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M 34 ' + (yt - 5) + ' L 40 ' + yt + ' L 34 ' + (yt + 5) + '" stroke="' + color + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
+    }
+    svg.innerHTML = out;
+  }
+
+  function fitROI(card) {
+    const floors = card.querySelector('.floors');
+    if (floors) {
+      const slabs = Array.from(floors.children);
+      if (overflowY(slabs)) {
+        if (!floors.classList.contains('dense') && !floors.classList.contains('xdense')) {
+          floors.classList.add('dense');
+        }
+        if (overflowY(slabs)) {
+          floors.classList.remove('dense');
+          floors.classList.add('xdense');
+        }
+      }
+    }
+
+    // 위 칸
+    card.querySelectorAll('.kpi-item').forEach(function (el) {
+      shrink(el, [el.querySelector('.kpi-value')], 36);
+      shrink(el, [el.querySelector('.kpi-sub')], 22);
+    });
+
+    // 건물 머리줄 · 수익률 계산 기준 머리줄
+    const bHead = card.querySelector('.building-head');
+    if (bHead) shrink(bHead, [bHead.querySelector('.building-title'), bHead.querySelector('.building-unit-note')], 22);
+    const lHead = card.querySelector('.loan-head');
+    if (lHead) shrink(lHead, Array.from(lHead.querySelectorAll('.building-title, .lh-note, .lh-note b')), 22);
+
+    // 층별 보증금/월세 · 구성
+    card.querySelectorAll('.rent-val').forEach(function (el) {
+      if (el.scrollWidth > el.clientWidth + 1) {
+        el.classList.add('tight');
+      }
+      shrink(el, [el], 24);
+      if (el.scrollWidth > el.clientWidth + 1) {
+        shrink(el, [el].concat(Array.from(el.querySelectorAll('.unit, .lab'))), 22);
+      }
+    });
+    card.querySelectorAll('.floor-comp').forEach(function (el) {
+      shrink(el, [el], 22);
+    });
+
+    // 오른쪽 카드 (3장 꼴) — 이름·보조줄 각자 너비로 줄여 한쪽만 줄어드는 현상 방지
+    card.querySelectorAll('.sc-head').forEach(function (el) {
+      const name = el.querySelector('.sc-name');
+      const sub = el.querySelector('.sc-sub');
+      if (sub) shrink(sub, [sub], 22);
+      if (name) shrink(name, [name], 32);
+    });
+    card.querySelectorAll('.sc-invest').forEach(function (el) {
+      shrink(el, [el.querySelector('.metric-value')], 24);
+    });
+    card.querySelectorAll('.sc-metrics .metric-cell').forEach(function (el) {
+      shrink(el, [el.querySelector('.metric-value')], 24);
+    });
+    card.querySelectorAll('.sc-yield').forEach(function (el) {
+      shrink(el, [el.querySelector('.yield-value')], 52);
+      const yb = el.querySelector('.yield-base');
+      if (yb && el.scrollWidth > el.clientWidth + 1) {
+        shrink(el, [yb.querySelector('.yb-val'), yb.querySelector('.yb-label')], 22);
+      }
+    });
+
+    // 오른쪽 카드 (2장 · 1장 꼴)
+    card.querySelectorAll('.two-top').forEach(function (el) {
+      shrink(el, [el.querySelector('.sc-name'), el.querySelector('.yield-value')], 36);
+      if (el.scrollWidth > el.clientWidth + 1) {
+        shrink(el, [el.querySelector('.sc-sub')], 22);
+      }
+    });
+    card.querySelectorAll('.two-row').forEach(function (row) {
+      const vals = Array.from(row.querySelectorAll('.metric-value'));
+      shrink(row, vals, 24);
+      if (row.scrollWidth > row.clientWidth + 1) {
+        row.style.gap = '12px';
+        shrink(row, vals.concat(Array.from(row.querySelectorAll('.metric-label'))), 22);
+      }
+    });
+
+    drawLinks(card);
+  }
+
+  function fitRooms(card) {
+    const box = card.querySelector('.rt-floors');
+    if (box) {
+      const order = ['s-l', 's-m', 's-s', 's-xs'];
+      let i = order.findIndex(function (c) { return box.classList.contains(c); });
+      if (i < 0) i = 0;
+      while (overflowY(Array.from(box.children)) && i < order.length - 1) {
+        box.classList.remove(order[i]);
+        i++;
+        box.classList.add(order[i]);
+      }
+    }
+    card.querySelectorAll('.rt-kpis .kpi-item').forEach(function (el) {
+      shrink(el, [el.querySelector('.kpi-value')], 36);
+    });
+    const tb = card.querySelector('.rt-titlebox');
+    if (tb) shrink(tb, [tb.querySelector('.rt-title')], 30);
+    card.querySelectorAll('.rt-room').forEach(function (el) {
+      shrink(el, Array.from(el.querySelectorAll('.rt-val, .rt-no, .rt-type, .rt-badge')), 22);
+    });
+  }
+
+  function 맞추기(카드요소) {
+    if (!카드요소) return;
+    if (카드요소.classList.contains('rooms')) {
+      fitRooms(카드요소);
+    } else {
+      fitROI(카드요소);
+    }
+  }
+
+  const api = {
+    css: CSS,
+    수익률: 수익률,
+    방표: 방표,
+    맞추기: 맞추기
+  };
+
+  if (typeof window !== 'undefined') {
+    window.카드그림 = api;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+(function () {
+  'use strict';
+
+  const norm = s => String(s).replace(/[\s▶:：·]/g, '');
+
+  function floorOf(x) {
+    const t = String(x.floorTxt || '').replace(/\s/g, '');
+    let m;
+    if ((m = /지하(\d*)/.exec(t))) return -(+m[1] || 1);
+    if ((m = /^B(\d+)/i.exec(t))) return -(+m[1]);
+    if ((m = /(\d+)(층|F)/i.exec(t))) return +m[1];
+    if ((m = /^(\d+)$/.exec(t))) return +m[1];
+    const h = String(x.ho || '').replace(/\s/g, '');
+    if ((m = /^(B|지하)(\d+)/i.exec(h))) return -(Math.floor(+m[2] / 100) || 1);
+    if ((m = /(\d+)/.exec(h)) && +m[1] >= 100) return Math.floor(+m[1] / 100);
+    return 0;
+  }
+
+  // Excel.js getUsedRange().values(+rowIndex·columnIndex·합친 칸) → parseSheet 와 같은 꼴의 Map
+  const EXCEL_ERR = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA)$/;
+  function fromValues(values, rowOffset = 0, colOffset = 0, mergedAreas = []) {
+    const cells = new Map();
+    if (Array.isArray(values)) {
+      for (let i = 0; i < values.length; i++) {
+        const row = values[i];
+        if (!Array.isArray(row)) continue;
+        const r = rowOffset + i + 1;
+        for (let j = 0; j < row.length; j++) {
+          const raw = row[j];
+          if (raw === '' || raw == null || typeof raw === 'boolean') continue;
+          if (typeof raw === 'number') {
+            if (!Number.isFinite(raw)) continue;
+            cells.set(r + ',' + (colOffset + j + 1), { r, c: colOffset + j + 1, v: raw, f: false });
+          } else {
+            const s = String(raw);
+            if (!s || EXCEL_ERR.test(s)) continue;
+            cells.set(r + ',' + (colOffset + j + 1), { r, c: colOffset + j + 1, v: s, f: false });
+          }
+        }
+      }
+    }
+    if (Array.isArray(mergedAreas)) {
+      for (const area of mergedAreas) {
+        if (!area || area.columnCount !== 1 || area.rowCount <= 1) continue;
+        const topR = area.rowIndex + 1;
+        const topC = area.columnIndex + 1;
+        const botR = area.rowIndex + area.rowCount;
+        const top = cells.get(topR + ',' + topC);
+        if (!top || top.v == null) continue;
+        for (let r = topR + 1; r <= botR; r++) {
+          const k = r + ',' + topC;
+          if (!cells.has(k) || cells.get(k).v == null) {
+            cells.set(k, { r, c: topC, v: top.v, f: false, merged: true });
+          }
+        }
+      }
+    }
+    return cells;
+  }
+
+  // ── 엑셀에서 값 찾기: 칸 자리가 아니라 「매매가격」 같은 글자를 보고 찾음 ──
+  function extractSheet(cells) {
+    const g = (r, c) => cells.get(r + ',' + c);
+    const all = Array.from(cells.values()).sort((a, b) => a.r - b.r || a.c - b.c);
+    const find = names => all.find(x => typeof x.v === 'string' && !x.merged && names.includes(norm(x.v)));
+    const numOf = cell => {
+      if (!cell) return null;
+      if (typeof cell.v === 'number') return cell.v;
+      if (typeof cell.v === 'string') { const s = cell.v.replace(/[,\s]|만원|원/g, ''); if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s); }
+      return null;
+    };
+    const right = (L, span = 10) => { if (!L) return null; for (let c = L.c + 1; c <= L.c + span; c++) { const n = numOf(g(L.r, c)); if (n != null) return n; } return null; };
+    const textRight = (L, span = 10) => { if (!L) return ''; for (let c = L.c + 1; c <= L.c + span; c++) { const x = g(L.r, c); if (x && typeof x.v === 'string' && x.v.trim()) return x.v.trim(); } return ''; };
+
+    const errors = [], warns = [];
+    let price = right(find(['매매가격', '매도가격', '매매가', '매도가', '매매금액']));
+    let loan = right(find(['융자금액', '융자', '융자금', '융자액', '대출금', '대출금액', '대출액', '대출', '대출원금']));
+    let rate = null;
+    const RL = find(['금리', '이율', '대출이율', '대출금리', '융자금리', '이자율', '융자이율']);
+    if (RL) rate = right(RL);
+    if (rate == null) {
+      const IL = find(['융자이자', '대출이자', '월이자', '월이자액', '이자', '월대출이자', '월융자이자']);
+      if (IL) {
+        for (let c = IL.c + 1; c <= IL.c + 10; c++) {
+          const x = g(IL.r, c);
+          if (!x) continue;
+          if (typeof x.v === 'number' && x.v > 0 && x.v < 1) { rate = x.v; break; }
+          if (typeof x.v === 'string') { const m = x.v.match(/(\d+(?:\.\d+)?)\s*%/); if (m) { rate = parseFloat(m[1]) / 100; break; } }
+        }
+      }
+    }
+    if (rate != null && rate >= 1) rate = rate / 100;
+    let jeonseDep = right(find(['전세시보증금', '주인세대전세보증금', '전세보증금']));
+    let jeonseRent = right(find(['전세시월세', '주인세대전세월세']));
+    let monthlyDep = right(find(['월세시보증금']));
+    let monthlyRent = right(find(['월세시월세']));
+    const place = textRight(find(['소재지', '주소', '위치']));
+
+    // 방 표 머리줄 찾기: 「호수」·「보증금」·「월세」가 한 줄에 있는 곳
+    let H = null;
+    for (const x of all) {
+      if (typeof x.v !== 'string' || x.merged) continue;
+      if (!['호수', '호실', '호'].includes(norm(x.v))) continue;
+      const row = all.filter(y => y.r === x.r && typeof y.v === 'string');
+      const dep = row.find(y => norm(y.v).startsWith('보증금'));
+      const rent = row.find(y => { const m = norm(y.v); return m.startsWith('월세') || m === '월차임' || m === '차임'; });
+      if (dep && rent) {
+        const left = row.filter(y => y.c < x.c && ['구분', '층', '층수', '층별'].includes(norm(y.v))).sort((a, b) => b.c - a.c)[0];
+        const typeNames = ['구분', '유형', '타입', '방타입', '룸타입', '종류', '방종류', '형태', '방형태', '구조', '방구조'];
+        const mid = row.filter(y => y.c > x.c && y.c < dep.c);
+        const type = mid.find(y => typeNames.includes(norm(y.v))) || mid.find(y => norm(y.v) === '용도');
+        const note = row.find(y => y.c > rent.c && ['비고', '상태', '메모'].includes(norm(y.v)));
+        const cs = row.map(y => y.c);
+        H = { r: x.r, ho: x.c, dep: dep.c, rent: rent.c, floor: left ? left.c : null, type: type ? type.c : null, note: note ? note.c : null, c0: Math.min(...cs), c1: Math.max(...cs) };
+        break;
+      }
+    }
+
+    const rooms = [];
+    if (H) {
+      let empty = 0;
+      for (let r = H.r + 1; r <= H.r + 400; r++) {
+        const rowCells = all.filter(y => y.r === r && y.c >= H.c0 && y.c <= H.c1);
+        if (rowCells.some(y => typeof y.v === 'string' && /^(총합계|합계|총계|계)$/.test(norm(y.v)))) break;
+        if (rowCells.some(y => typeof y.v === 'string' && !y.merged && /^[▶※]/.test(y.v.trim()))) break;
+        const hoC = g(r, H.ho), tC = H.type != null ? g(r, H.type) : null;
+        const ho = hoC && hoC.v != null && hoC.v !== '' ? String(hoC.v).trim() : '';
+        const type = tC && tC.v != null ? String(tC.v).trim() : '';
+        const dep = numOf(g(r, H.dep)), rent = numOf(g(r, H.rent));
+        if (!rowCells.length) { if (++empty >= 6) break; continue; }
+        empty = 0;
+        if (!ho && !type && dep == null && rent == null) continue;
+        if (!ho && !type) continue;
+        if (/^(소계|합계)/.test(norm(ho)) || /^(소계|합계)/.test(norm(type))) continue;
+        const fC = H.floor != null ? g(r, H.floor) : null;
+        const nC = H.note != null ? g(r, H.note) : null;
+        const note = nC && nC.v != null ? String(nC.v).trim() : '';
+        rooms.push({ ho, type, dep: dep || 0, rent: rent || 0, note, floorTxt: fC && fC.v != null ? String(fC.v) : '' });
+      }
+    }
+
+    if (price == null) errors.push('「매매가격」 칸을 못 찾았어요');
+    if (!H) errors.push('방 표 머리줄(「호수」「보증금」「월세」)을 못 찾았어요');
+    else if (!rooms.length) errors.push('방 표에 방이 하나도 없어요');
+    if (loan == null) { loan = 0; warns.push('「융자금액」 칸을 못 찾아 융자 0으로 계산했어요'); }
+    if (rate == null) { if (loan > 0) errors.push('대출 금리(예: 5.5%)를 못 찾았어요 · 「융자이자」 줄 옆에 금리를 적어 주세요'); rate = 0; }
+
+    // 원 단위로 적은 엑셀이면 만원으로 바꿈
+    if (price != null && price >= 1e7) {
+      const d = 10000;
+      price /= d; loan /= d;
+      for (const x of rooms) { x.dep /= d; x.rent /= d; }
+      if (jeonseDep != null) jeonseDep /= d;
+      if (jeonseRent != null) jeonseRent /= d;
+      if (monthlyDep != null) monthlyDep /= d;
+      if (monthlyRent != null) monthlyRent /= d;
+    }
+    for (const x of rooms) {
+      x.owner = /주인/.test(x.type + ' ' + x.note);
+      x.jeonse = !x.owner && ((x.rent === 0 && x.dep > 0) || /전세/.test(x.note));
+      x.vacant = !x.owner && x.dep === 0 && x.rent === 0;
+      x.floor = floorOf(x);
+    }
+    return { price, loan, rate, rooms, jeonseDep, jeonseRent, monthlyDep, monthlyRent, place, errors, warns };
+  }
+
+  const 엑셀읽기 = { norm, floorOf, extractSheet, fromValues };
+  if (typeof window !== 'undefined') window.엑셀읽기 = 엑셀읽기;
+  if (typeof module !== 'undefined') module.exports = 엑셀읽기;
+})();
+
+</script>
+<style>
+  @font-face {
+    font-family: 'CardSans';
+    src: url('글꼴/CardSans.woff2') format('woff2');
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'CardSerif';
+    src: url('글꼴/CardSerif.woff2') format('woff2');
+    font-weight: 200 900;
+    font-style: normal;
+    font-display: swap;
+  }
+</style>
+<style id="preview-css"></style>
+<style>
+  :root {
+    --bg: #1B1916;
+    --panel: #24211D;
+    --panel-2: #2C2822;
+    --gold: #B8925A;
+    --gold-hi: #D4B47C;
+    --cream: #F6F1E8;
+    --muted: #ADA396;
+    --dim: #7E756A;
+    --line: rgba(246, 241, 232, 0.11);
+    --gold-line: rgba(184, 146, 90, 0.34);
+    --ok: #58B58C;
+    --warn: #E2B86A;
+    --err: #E88B8B;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--cream);
+    font: 14px/1.45 'CardSans', 'Malgun Gothic', sans-serif;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 2px; }
+
+  /* ── 맨 위 한 줄 상태 ── */
+  .status-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 8px 12px;
+    background: rgba(27, 25, 22, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .status-bar.flash { animation: statusFlash 0.9s ease-out; }
+  @keyframes statusFlash {
+    from { background: rgba(184, 146, 90, 0.28); }
+    to { background: rgba(27, 25, 22, 0.94); }
+  }
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex-shrink: 0;
+    box-shadow: 0 0 0 3px rgba(88, 181, 140, 0.18);
+  }
+  .status-dot.demo {
+    background: var(--gold);
+    box-shadow: 0 0 0 3px rgba(184, 146, 90, 0.22);
+  }
+  .status-dot.err {
+    background: var(--err);
+    box-shadow: 0 0 0 3px rgba(232, 139, 139, 0.22);
+  }
+  .status-sheet {
+    font-weight: 700;
+    color: var(--cream);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status-sep { color: var(--dim); flex-shrink: 0; }
+  .status-count { color: var(--muted); flex-shrink: 0; }
+  .status-sync { color: var(--gold-hi); font-weight: 600; flex-shrink: 0; margin-left: auto; }
+  .status-sync.ok { color: var(--ok); }
+
+  /* ── 본문 ── */
+  main {
+    padding: 10px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .outside-banner {
+    padding: 8px 11px;
+    border-radius: 9px;
+    background: rgba(184, 146, 90, 0.13);
+    border: 1px solid var(--gold-line);
+    color: #EBD4AA;
+    font-size: 12.5px;
+    line-height: 1.4;
+    word-break: keep-all;
+  }
+  .outside-banner strong { color: var(--cream); }
+
+  #msgs { display: flex; flex-direction: column; gap: 6px; }
+  #msgs:empty { display: none; }
+  .msg {
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    line-height: 1.4;
+    word-break: keep-all;
+  }
+  .msg.err { background: rgba(214, 78, 78, 0.16); border: 1px solid rgba(232, 139, 139, 0.34); color: #F7C5C5; }
+  .msg.warn { background: rgba(184, 146, 90, 0.15); border: 1px solid rgba(226, 184, 106, 0.32); color: #F0D9AA; }
+  .msg.ok { background: rgba(88, 181, 140, 0.14); border: 1px solid rgba(88, 181, 140, 0.32); color: #BCE6D2; }
+
+  /* ── 체크 6개 (2열 칩 · 눌리는 높이 44px+) ── */
+  .choices-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .choices-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.03em;
+    word-break: keep-all;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+  }
+  .chip:hover:not(:has(:disabled)) {
+    border-color: rgba(212, 180, 124, 0.45);
+    color: var(--cream);
+  }
+  .chip:has(:checked:not(:disabled)) {
+    background: rgba(184, 146, 90, 0.16);
+    border-color: var(--gold);
+    color: var(--cream);
+  }
+  .chip:has(:disabled) {
+    opacity: 0.42;
+    cursor: default;
+  }
+  .chip input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: var(--gold);
+    cursor: inherit;
+  }
+  .chip span { min-width: 0; }
+  .hint {
+    margin: 0;
+    padding: 0 2px;
+    font-size: 12px;
+    color: var(--gold-hi);
+    word-break: keep-all;
+  }
+
+  /* ── 카드 미리보기 블록 ── */
+  .card-block {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--cream);
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+  .card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 34px;
+    padding: 0 11px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    transition: background-color 0.14s, border-color 0.14s, opacity 0.14s;
+  }
+  .btn.gold {
+    background: var(--gold);
+    color: #191613;
+  }
+  .btn.gold:hover:not(:disabled) { background: var(--gold-hi); }
+  .btn.ghost {
+    background: var(--panel-2);
+    border-color: var(--gold-line);
+    color: var(--cream);
+  }
+  .btn.ghost:hover:not(:disabled) {
+    background: rgba(184, 146, 90, 0.2);
+    border-color: var(--gold);
+  }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+
+  .save-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--ok);
+    font-weight: 600;
+    line-height: 1.35;
+    word-break: keep-all;
+  }
+  .save-note.warn { color: var(--warn); }
+  .save-note.err { color: var(--err); }
+  .save-note:empty { display: none; }
+
+  .stage {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 10px;
+    background: #141210;
+    border: 1px solid var(--gold-line);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
+  }
+  .scaler {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+  }
+  .empty-preview {
+    display: grid;
+    place-items: center;
+    min-height: 112px;
+    padding: 14px 12px;
+    border-radius: 10px;
+    border: 1px dashed rgba(246, 241, 232, 0.2);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    line-height: 1.45;
+    word-break: keep-all;
+  }
+  .empty-preview.err {
+    border-color: rgba(232, 139, 139, 0.42);
+    background: rgba(214, 78, 78, 0.12);
+    color: #F7C5C5;
+  }
+
+  .foot {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--dim);
+    text-align: center;
+    word-break: keep-all;
+  }
+
+  @media (max-width: 360px) {
+    .status-bar { padding: 7px 10px; font-size: 12px; gap: 5px; }
+    main { padding: 9px 10px 20px; gap: 10px; }
+    .chip { font-size: 12px; padding: 5px 7px; gap: 5px; }
+    .chip input { width: 15px; height: 15px; }
+    .btn { padding: 0 9px; font-size: 12px; }
+    .card-title { font-size: 13.5px; }
+  }
+  @media (min-width: 520px) {
+    .status-bar { padding: 9px 16px; font-size: 13.5px; }
+    main { padding: 14px 16px 28px; gap: 14px; }
+    .chip { font-size: 13.5px; padding: 7px 12px; }
+    .btn { min-height: 36px; padding: 0 13px; font-size: 13px; }
+    .card-title { font-size: 15px; }
+  }
+</style>
+</head>
+<body>
+<header class="status-bar" id="statusBar" aria-live="polite">
+  <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+  <span class="status-sheet" id="statusSheet">불러오는 중…</span>
+  <span class="status-sep" id="statusSep1" hidden>·</span>
+  <span class="status-count" id="statusCount"></span>
+  <span class="status-sync" id="statusSync"></span>
+</header>
+
+<main>
+  <div class="outside-banner" id="outsideBanner" hidden>
+    <strong>엑셀 안에서 열어야 표를 읽어요.</strong> 아래는 봉명동 예시 카드예요.
+  </div>
+
+  <div id="msgs" aria-live="polite"></div>
+
+  <section class="choices-wrap" aria-label="수익률 계산 조건">
+    <div class="choices-grid" id="choices">
+      <label class="chip" for="pickOwner"><input id="pickOwner" type="checkbox"><span>주인세대 있음</span></label>
+      <label class="chip" for="pickLive"><input id="pickLive" type="checkbox"><span>실거주시</span></label>
+      <label class="chip" for="pickMonthly"><input id="pickMonthly" type="checkbox"><span>월세시</span></label>
+      <label class="chip" for="pickJeonse"><input id="pickJeonse" type="checkbox" aria-describedby="jeonseHint"><span>전세시</span></label>
+      <label class="chip" for="pickLoan"><input id="pickLoan" type="checkbox"><span>융자 넣어 계산</span></label>
+      <label class="chip" for="pickCash"><input id="pickCash" type="checkbox"><span>무융자 수익률도 보이기</span></label>
+    </div>
+    <p class="hint" id="jeonseHint" hidden>전세 금액을 적으면 「전세시」가 켜져요</p>
+  </section>
+
+  <section class="card-block" aria-labelledby="titleA">
+    <div class="card-head">
+      <h2 class="card-title" id="titleA">수익률 카드</h2>
+      <div class="card-actions">
+        <button class="btn gold" id="saveA" type="button" disabled>그림 저장</button>
+        <button class="btn ghost" id="insertA" type="button" hidden disabled>엑셀에 넣기</button>
+      </div>
+    </div>
+    <p class="save-note" id="savedA" aria-live="polite"></p>
+    <div class="empty-preview" id="emptyA" role="status">표를 읽는 중이에요…</div>
+    <div class="stage" id="stageA" hidden><div class="scaler" id="scalerA"></div></div>
+  </section>
+
+  <section class="card-block" aria-labelledby="titleB">
+    <div class="card-head">
+      <h2 class="card-title" id="titleB">방 표 카드</h2>
+      <div class="card-actions">
+        <button class="btn gold" id="saveB" type="button" disabled>그림 저장</button>
+        <button class="btn ghost" id="insertB" type="button" hidden disabled>엑셀에 넣기</button>
+      </div>
+    </div>
+    <p class="save-note" id="savedB" aria-live="polite"></p>
+    <div class="empty-preview" id="emptyB">방을 한 줄 이상 적으면 방 표 카드가 나와요.</div>
+    <div class="stage" id="stageB" hidden><div class="scaler" id="scalerB"></div></div>
+  </section>
+
+  <p class="foot">1920×1080 PNG · 엑셀 표를 고치면 카드가 바로 바뀌어요</p>
+</main>
+
+<script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+const 계산 = window.수익률계산;
+const 그림 = window.카드그림;
+const 읽기 = window.엑셀읽기;
+
+$('preview-css').textContent = 그림.css;
+
+const 선택 = {
+  주인세대: 'pickOwner',
+  실거주: 'pickLive',
+  월세: 'pickMonthly',
+  전세: 'pickJeonse',
+  융자: 'pickLoan',
+  무융자: 'pickCash'
+};
+
+// ── 봉명동 예시 데이터 (엑셀 밖에서 열었을 때) ──
+const 봉명동예시 = {
+  price: 210000,
+  loan: 94000,
+  rate: 0.055,
+  place: '봉명동',
+  jeonseDep: 25000,
+  jeonseRent: 0,
+  monthlyDep: null,
+  monthlyRent: null,
+  errors: [],
+  warns: [],
+  rooms: [
+    { ho: '101', type: '상가', dep: 1000, rent: 67, note: '', floorTxt: '1층', floor: 1, owner: false, jeonse: false, vacant: false },
+    { ho: '201', type: '투베이', dep: 1000, rent: 75, note: '', floorTxt: '2층', floor: 2, owner: false, jeonse: false, vacant: false },
+    { ho: '202', type: '투베이', dep: 1000, rent: 80, note: '', floorTxt: '2층', floor: 2, owner: false, jeonse: false, vacant: false },
+    { ho: '203', type: '투룸', dep: 1000, rent: 90, note: '', floorTxt: '2층', floor: 2, owner: false, jeonse: false, vacant: false },
+    { ho: '204', type: '투베이', dep: 10000, rent: 15, note: '', floorTxt: '2층', floor: 2, owner: false, jeonse: false, vacant: false },
+    { ho: '205', type: '투베이', dep: 9000, rent: 17, note: '', floorTxt: '2층', floor: 2, owner: false, jeonse: false, vacant: false },
+    { ho: '301', type: '투베이', dep: 10000, rent: 13, note: '', floorTxt: '3층', floor: 3, owner: false, jeonse: false, vacant: false },
+    { ho: '302', type: '투베이', dep: 1000, rent: 70, note: '', floorTxt: '3층', floor: 3, owner: false, jeonse: false, vacant: false },
+    { ho: '303', type: '투룸', dep: 2000, rent: 85, note: '', floorTxt: '3층', floor: 3, owner: false, jeonse: false, vacant: false },
+    { ho: '304', type: '투베이', dep: 6000, rent: 42, note: '', floorTxt: '3층', floor: 3, owner: false, jeonse: false, vacant: false },
+    { ho: '305', type: '투베이', dep: 1000, rent: 70, note: '', floorTxt: '3층', floor: 3, owner: false, jeonse: false, vacant: false },
+    { ho: '401', type: '원룸', dep: 500, rent: 50, note: '', floorTxt: '4층', floor: 4, owner: false, jeonse: false, vacant: false },
+    { ho: '402', type: '주인세대', dep: 5000, rent: 160, note: '', floorTxt: '4층', floor: 4, owner: true, jeonse: false, vacant: false }
+  ]
+};
+
+// ── 상태 ──
+let inExcel = false;
+let 카드로고 = '서진로고.png';
+let fontCssData = null;
+let fontCssPromise = null;
+let logoDataPromise = null;
+
+let current = null; // { sheetId, sheetName, name, d, picks }
+let lastSignature = '';
+let readSeq = 0;
+let debounceTimer = null;
+let pollTimer = null;
+let pollingBusy = false;
+let activeSheetHandler = null;
+let activeHandlerSheetId = null;
+let activatedBound = false;
+const 고름기억 = new Map();
+const 저장중 = new Set();
+
+// ── 자산(로고 · 글꼴) data URL 로딩 ──
+function bytesToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function fetchDataUrl(url, mime) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(url + ' 불러오기 실패');
+  const buf = await res.arrayBuffer();
+  return 'data:' + mime + ';base64,' + bytesToBase64(buf);
+}
+
+function ensureLogoDataUrl() {
+  if (!logoDataPromise) {
+    logoDataPromise = fetchDataUrl('서진로고.png', 'image/png').then(url => {
+      카드로고 = url;
+      return url;
+    }).catch(() => 카드로고);
+  }
+  return logoDataPromise;
+}
+
+function ensureFontCssData() {
+  if (fontCssData != null) return Promise.resolve(fontCssData);
+  if (!fontCssPromise) {
+    fontCssPromise = Promise.all([
+      fetchDataUrl('글꼴/CardSans.woff2', 'font/woff2'),
+      fetchDataUrl('글꼴/CardSerif.woff2', 'font/woff2')
+    ]).then(([sans, serif]) => {
+      fontCssData =
+        "@font-face{font-family:'CardSans';src:url(" + sans + ") format('woff2');font-weight:100 900;font-style:normal;}\n" +
+        "@font-face{font-family:'CardSerif';src:url(" + serif + ") format('woff2');font-weight:200 900;font-style:normal;}";
+      return fontCssData;
+    }).catch(() => '');
+  }
+  return fontCssPromise;
+}
+
+async function fontsReady() {
+  if (!document.fonts) return;
+  const ws = ['400', '500', '600', '700'];
+  await Promise.all([
+    ...ws.map(w => document.fonts.load(w + ' 40px CardSans', '가1')),
+    document.fonts.load('700 40px CardSerif', '가1')
+  ]);
+  await document.fonts.ready;
+}
+const 글꼴준비 = fontsReady().catch(() => {});
+
+// ── UI 도우미 ──
+function setStatus({ sheetName, roomCount, syncText, mode = 'ok', flash = false }) {
+  const dot = $('statusDot');
+  dot.className = 'status-dot' + (mode === 'demo' ? ' demo' : mode === 'err' ? ' err' : '');
+  $('statusSheet').textContent = sheetName ? '「' + sheetName + '」' : '엑셀 대기 중';
+  const hasCount = roomCount != null;
+  $('statusSep1').hidden = !hasCount;
+  $('statusCount').textContent = hasCount ? '방 ' + roomCount + '개' : '';
+  const syncEl = $('statusSync');
+  syncEl.textContent = syncText || '';
+  syncEl.hidden = !syncText;
+  syncEl.className = 'status-sync' + (mode === 'ok' ? ' ok' : '');
+  if (flash) {
+    const bar = $('statusBar');
+    bar.classList.remove('flash');
+    void bar.offsetWidth;
+    bar.classList.add('flash');
+  }
+}
+
+function setMessages(list) {
+  const box = $('msgs');
+  box.replaceChildren();
+  for (const [kind, text] of list) {
+    const el = document.createElement('div');
+    el.className = 'msg ' + kind;
+    el.textContent = text;
+    box.appendChild(el);
+  }
+}
+
+function setSaveNote(which, text, kind = '') {
+  const el = $('saved' + which);
+  el.textContent = text || '';
+  el.className = 'save-note' + (kind ? ' ' + kind : '');
+}
+
+function 화면맞추기() {
+  for (const side of ['A', 'B']) {
+    const stage = $('stage' + side);
+    if (stage.hidden) continue;
+    const w = stage.clientWidth;
+    if (!w) continue;
+    const scale = w / 1920;
+    $('scaler' + side).style.transform = 'scale(' + scale + ')';
+    stage.style.height = Math.round(1080 * scale) + 'px';
+  }
+}
+window.addEventListener('resize', 화면맞추기);
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(화면맞추기);
+  ro.observe(document.body);
+}
+
+// ── 체크 6개 시트별 저장 (Office.context.document.settings + 메모리) ──
+function loadSheetPicks(sheetId, defaults) {
+  let saved = 고름기억.get(sheetId);
+  if (!saved && inExcel) {
+    try {
+      const st = Office.context && Office.context.document && Office.context.document.settings;
+      if (st && typeof st.get === 'function') {
+        const raw = st.get('고름:' + sheetId);
+        if (raw && typeof raw === 'object') {
+          saved = raw;
+          고름기억.set(sheetId, { ...raw });
+        }
+      }
+    } catch (e) {}
+  }
+  return saved ? { ...defaults, ...saved } : { ...defaults };
+}
+
+function saveSheetPicks(sheetId, picks) {
+  const copy = { ...picks };
+  고름기억.set(sheetId, copy);
+  if (!inExcel) return;
+  try {
+    const st = Office.context && Office.context.document && Office.context.document.settings;
+    if (st && typeof st.set === 'function') {
+      st.set('고름:' + sheetId, copy);
+      if (typeof st.saveAsync === 'function') st.saveAsync(() => {});
+    }
+  } catch (e) {}
+}
+
+// ── 미리보기 그리기 ──
+function updateButtons(side, hasCard) {
+  const busy = 저장중.has(side);
+  $('save' + side).disabled = !hasCard || busy;
+  const ins = $('insert' + side);
+  ins.hidden = !inExcel;
+  ins.disabled = !hasCard || busy;
+}
+
+function 미리보기(side, html, message, isError = false) {
+  const scaler = $('scaler' + side);
+  const empty = $('empty' + side);
+  const stage = $('stage' + side);
+  setSaveNote(side, '');
+  updateButtons(side, Boolean(html));
+  stage.hidden = !html;
+  empty.hidden = Boolean(html);
+  if (!html) {
+    empty.textContent = message;
+    empty.classList.toggle('err', isError);
+  }
+  scaler.innerHTML = html;
+  const card = scaler.firstElementChild;
+  if (card) {
+    그림.맞추기(card);
+    글꼴준비.then(() => {
+      if (card.isConnected) 그림.맞추기(card);
+    });
+  }
+  return card;
+}
+
+function 그리기() {
+  if (!current) return;
+  const { d, picks } = current;
+
+  for (const [key, id] of Object.entries(선택)) {
+    $(id).checked = Boolean(picks[key]);
+  }
+  $('pickLive').disabled = !picks.주인세대;
+  $('pickMonthly').disabled = !picks.주인세대;
+  $('pickJeonse').disabled = !picks.주인세대 || !(d.jeonseDep > 0);
+  $('jeonseHint').hidden = !picks.주인세대 || d.jeonseDep > 0;
+  $('pickCash').disabled = !picks.융자;
+
+  let v = null;
+  let error = '';
+  if (d.price != null && d.rooms.length) {
+    try {
+      v = 계산.보기만들기(d, { ...picks, 전세: picks.전세 && !$('pickJeonse').disabled }, 카드로고);
+    } catch (e) {
+      error = e.message;
+    }
+  }
+
+  const cardA = 미리보기(
+    'A',
+    v ? 그림.수익률(v) : '',
+    error || (d.errors && d.errors[0]) || '매매가격과 방을 적으면 수익률 카드가 나와요.',
+    Boolean(error || (d.errors && d.errors.length))
+  );
+  if (cardA && v) {
+    cardA.dataset.scenarioKinds = v.카드.map(s => s.종류).join(',');
+    cardA.dataset.scenarioRates = v.카드.map(s => s.수익률 != null ? s.수익률.toFixed(1) : '').join(',');
+    cardA.dataset.baseRates = v.카드.map(s => s.무융자수익률 != null ? s.무융자수익률.toFixed(1) : '').join(',');
+  }
+
+  const roomCardHtml = d.rooms.length ? 그림.방표(계산.방표만들기(d, 카드로고)) : '';
+  미리보기('B', roomCardHtml, '방을 한 줄 이상 적으면 방 표 카드가 나와요.');
+  화면맞추기();
+}
+
+// 체크 6개 이벤트
+$('choices').addEventListener('change', e => {
+  const input = e.target;
+  if (!current || input.type !== 'checkbox') return;
+  const key = Object.keys(선택).find(k => 선택[k] === input.id);
+  if (!key) return;
+  current.picks[key] = input.checked;
+  saveSheetPicks(current.sheetId, current.picks);
+  그리기();
+});
+
+// ── PNG 만들기 · 저장 · 엑셀에 넣기 ──
+function xmlText(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+}
+
+async function cardToBlob(card) {
+  await 글꼴준비;
+  const [fontCss, logoUrl] = await Promise.all([ensureFontCssData(), ensureLogoDataUrl()]);
+  const clone = card.cloneNode(true);
+  if (logoUrl && logoUrl.startsWith('data:')) {
+    clone.querySelectorAll('img.brand-photo').forEach(img => img.setAttribute('src', logoUrl));
+  }
+  const xhtml = new XMLSerializer().serializeToString(clone);
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">' +
+    '<foreignObject x="0" y="0" width="1920" height="1080">' +
+    '<div xmlns="http://www.w3.org/1999/xhtml" style="width:1920px;height:1080px;margin:0;">' +
+    '<style>' + xmlText((fontCss ? fontCss + '\n' : '') + 그림.css) + '</style>' +
+    xhtml +
+    '</div></foreignObject></svg>';
+
+  const img = new Image();
+  img.decoding = 'sync';
+  await new Promise((res, rej) => {
+    img.onload = res;
+    img.onerror = () => rej(new Error('그림 만들기 실패'));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  });
+  try { await img.decode(); } catch (e) {}
+  await new Promise(r => setTimeout(r, 120));
+
+  const cv = document.createElement('canvas');
+  cv.width = 1920;
+  cv.height = 1080;
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  await new Promise(r => setTimeout(r, 40));
+  ctx.clearRect(0, 0, 1920, 1080);
+  ctx.drawImage(img, 0, 0);
+  return await new Promise((res, rej) =>
+    cv.toBlob(b => (b ? res(b) : rej(new Error('그림 저장 실패'))), 'image/png')
+  );
+}
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+    a.remove();
+  }, 4000);
+}
+
+async function blobToPureBase64(blob) {
+  const buf = await blob.arrayBuffer();
+  return bytesToBase64(buf);
+}
+
+function hasExcelApi(ver) {
+  try {
+    return Boolean(
+      typeof Office !== 'undefined' &&
+      Office.context &&
+      Office.context.requirements &&
+      Office.context.requirements.isSetSupported('ExcelApi', ver)
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+async function saveCard(which) {
+  const card = $('scaler' + which).firstElementChild;
+  if (!card || !current || 저장중.has(which)) return;
+  const snap = current;
+  const filename = snap.name + (which === 'A' ? '_수익률카드.png' : '_방표카드.png');
+  const btn = $('save' + which);
+  저장중.add(which);
+  updateButtons(which, true);
+  btn.textContent = '만드는 중…';
+  setSaveNote(which, '');
+  try {
+    const blob = await cardToBlob(card);
+    downloadBlob(blob, filename);
+    if (current === snap && card.isConnected) {
+      setSaveNote(
+        which,
+        inExcel
+          ? '내려받기 보냄 ✓ · 안 받아지면 옆 「엑셀에 넣기」를 눌러 주세요'
+          : '저장됨 ✓ (1920×1080 PNG)'
+      );
+    }
+  } catch (e) {
+    const guide = inExcel
+      ? (hasExcelApi('1.9')
+          ? '바로 저장이 막혔어요. 옆 「엑셀에 넣기」로 시트에 넣은 뒤 오른쪽 클릭 → 「그림으로 저장」하세요.'
+          : '엑셀 안에서 바로 저장이 막혔어요. 크롬에서 카드뽑기.html로 저장해 주세요.')
+      : '그림 저장이 막혔어요. ' + e.message;
+    setSaveNote(which, guide, 'err');
+  } finally {
+    저장중.delete(which);
+    btn.textContent = '그림 저장';
+    updateButtons(which, Boolean($('scaler' + which).firstElementChild));
+  }
+}
+
+async function insertCardToExcel(which) {
+  const card = $('scaler' + which).firstElementChild;
+  if (!card || !current || !inExcel || 저장중.has(which)) return;
+  if (!hasExcelApi('1.9')) {
+    setSaveNote(which, '이 엑셀 판에서는 시트에 그림 넣기를 지원하지 않아요. 「그림 저장」을 써 주세요.', 'warn');
+    return;
+  }
+  const snap = current;
+  const btn = $('insert' + which);
+  저장중.add(which);
+  updateButtons(which, true);
+  btn.textContent = '넣는 중…';
+  setSaveNote(which, '');
+  try {
+    const blob = await cardToBlob(card);
+    const b64 = await blobToPureBase64(blob);
+    await Excel.run(async context => {
+      const sheets = context.workbook.worksheets;
+      let target;
+      if (typeof sheets.getItemOrNullObject === 'function') {
+        target = sheets.getItemOrNullObject('카드그림');
+        target.load('isNullObject');
+        await context.sync();
+        if (target.isNullObject) target = sheets.add('카드그림');
+      } else {
+        try {
+          target = sheets.getItem('카드그림');
+          target.load('name');
+          await context.sync();
+        } catch (e) {
+          target = sheets.add('카드그림');
+        }
+      }
+      const shape = target.shapes.addImage(b64);
+      shape.name = snap.name + (which === 'A' ? '_수익률카드' : '_방표카드');
+      shape.left = 20;
+      shape.top = which === 'A' ? 20 : 450;
+      shape.width = 720;
+      await context.sync();
+    });
+    if (current === snap && card.isConnected) {
+      setSaveNote(which, '「카드그림」 시트에 넣었어요 ✓ · 오른쪽 클릭 → 「그림으로 저장」');
+    }
+  } catch (e) {
+    setSaveNote(which, '엑셀에 그림 넣기가 막혔어요. 「그림 저장」을 쓰거나 크롬에서 저장해 주세요. (' + e.message + ')', 'err');
+  } finally {
+    저장중.delete(which);
+    btn.textContent = '엑셀에 넣기';
+    updateButtons(which, Boolean($('scaler' + which).firstElementChild));
+  }
+}
+
+$('saveA').addEventListener('click', () => saveCard('A'));
+$('saveB').addEventListener('click', () => saveCard('B'));
+$('insertA').addEventListener('click', () => insertCardToExcel('A'));
+$('insertB').addEventListener('click', () => insertCardToExcel('B'));
+
+// ── 시트 읽기 및 반영 ──
+function makeCleanName(sheetName, place) {
+  const generic = /^(sheet|시트)\s*\d*$/i.test(String(sheetName || '').trim());
+  const raw = (!generic && sheetName) || place || sheetName || '매물';
+  return String(raw).replace(/[\\/:*?"<>|]/g, '').trim() || '매물';
+}
+
+function applySheetData({ sheetId, sheetName, d, syncText, mode = 'ok', flash = false }) {
+  const defaults = 계산.기본고름(d);
+  const picks = loadSheetPicks(sheetId, defaults);
+  const name = makeCleanName(sheetName, d.place);
+  current = { sheetId, sheetName, name, d, picks };
+
+  const usable = d.price > 0 && d.rooms.length > 0;
+  const msgs = [];
+  for (const err of d.errors || []) msgs.push([usable ? 'warn' : 'err', err]);
+  if (usable) {
+    for (const w of d.warns || []) msgs.push(['warn', w]);
+  }
+  setMessages(msgs);
+  setStatus({
+    sheetName,
+    roomCount: d.rooms.length,
+    syncText: usable ? syncText : '표 확인 필요',
+    mode: usable ? mode : 'err',
+    flash
+  });
+  그리기();
+}
+
+async function readActiveExcelSheet() {
+  return await Excel.run(async context => {
+    const sheet = context.workbook.worksheets.getActiveWorksheet();
+    sheet.load(['id', 'name']);
+    let used = null;
+    const hasNullObj = typeof sheet.getUsedRangeOrNullObject === 'function';
+    try {
+      used = hasNullObj ? sheet.getUsedRangeOrNullObject(true) : sheet.getUsedRange();
+      used.load(hasNullObj ? ['values', 'rowIndex', 'columnIndex', 'isNullObject'] : ['values', 'rowIndex', 'columnIndex']);
+    } catch (e) {
+      used = null;
+    }
+
+    let mergedObj = null;
+    const canMerge = used && hasExcelApi('1.13') && typeof used.getMergedAreasOrNullObject === 'function';
+    if (canMerge) {
+      try {
+        mergedObj = used.getMergedAreasOrNullObject();
+        mergedObj.load('isNullObject');
+      } catch (e) {
+        mergedObj = null;
+      }
+    }
+
+    try {
+      await context.sync();
+    } catch (e) {
+      // 빈 시트에서 getUsedRange()가 ItemNotFound 던질 때 시트 정보만 다시 읽음
+      const sheetOnly = context.workbook.worksheets.getActiveWorksheet();
+      sheetOnly.load(['id', 'name']);
+      await context.sync();
+      return { id: sheetOnly.id || sheetOnly.name, name: sheetOnly.name || '시트', values: [], rowIndex: 0, columnIndex: 0, mergedAreas: [] };
+    }
+
+    const sheetId = sheet.id || sheet.name;
+    const sheetName = sheet.name || '시트';
+    if (!used || (hasNullObj && used.isNullObject)) {
+      return { id: sheetId, name: sheetName, values: [], rowIndex: 0, columnIndex: 0, mergedAreas: [] };
+    }
+
+    const mergedAreas = [];
+    if (mergedObj && !mergedObj.isNullObject && mergedObj.areas) {
+      try {
+        mergedObj.areas.load(['items']);
+        await context.sync();
+        const items = mergedObj.areas.items || [];
+        for (const a of items) {
+          if (typeof a.load === 'function') a.load(['rowIndex', 'columnIndex', 'rowCount', 'columnCount']);
+        }
+        if (items.length && typeof items[0].load === 'function') await context.sync();
+        for (const a of items) {
+          mergedAreas.push({
+            rowIndex: a.rowIndex,
+            columnIndex: a.columnIndex,
+            rowCount: a.rowCount,
+            columnCount: a.columnCount
+          });
+        }
+      } catch (e) {
+        // 합친 칸 읽기 실패 시 건너뜀
+      }
+    }
+
+    return {
+      id: sheetId,
+      name: sheetName,
+      values: used.values || [],
+      rowIndex: used.rowIndex || 0,
+      columnIndex: used.columnIndex || 0,
+      mergedAreas
+    };
+  });
+}
+
+async function refreshFromExcel(force = false, reason = '방금 바뀜 ✓') {
+  const seq = ++readSeq;
+  try {
+    const raw = await readActiveExcelSheet();
+    if (seq !== readSeq) return;
+    const sig = JSON.stringify([raw.id, raw.name, raw.rowIndex, raw.columnIndex, raw.values, raw.mergedAreas]);
+    if (!force && sig === lastSignature) return;
+    const isUpdate = lastSignature !== '';
+    lastSignature = sig;
+
+    const cells = 읽기.fromValues(raw.values, raw.rowIndex, raw.columnIndex, raw.mergedAreas);
+    const d = 읽기.extractSheet(cells);
+    applySheetData({
+      sheetId: raw.id,
+      sheetName: raw.name,
+      d,
+      syncText: reason,
+      mode: 'ok',
+      flash: isUpdate
+    });
+  } catch (e) {
+    if (seq !== readSeq) return;
+    setStatus({ sheetName: current?.sheetName || '시트', roomCount: null, syncText: '읽기 실패', mode: 'err' });
+    setMessages([['err', '엑셀 시트를 읽다가 막혔어요. ' + (e && e.message ? e.message : String(e))]]);
+  }
+}
+
+function scheduleRefresh(ms = 150, reason = '방금 바뀜 ✓') {
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    refreshFromExcel(false, reason);
+  }, ms);
+}
+
+async function bindActiveSheetChanged() {
+  try {
+    await Excel.run(async context => {
+      const sheet = context.workbook.worksheets.getActiveWorksheet();
+      sheet.load('id');
+      await context.sync();
+      if (activeHandlerSheetId === sheet.id && activeSheetHandler) return;
+      if (activeSheetHandler) {
+        try {
+          activeSheetHandler.remove();
+          if (activeSheetHandler.context && typeof activeSheetHandler.context.sync === 'function') {
+            await activeSheetHandler.context.sync();
+          }
+        } catch (e) {}
+        activeSheetHandler = null;
+        activeHandlerSheetId = null;
+      }
+      if (sheet.onChanged && typeof sheet.onChanged.add === 'function') {
+        activeSheetHandler = sheet.onChanged.add(() => {
+          scheduleRefresh(150, '방금 바뀜 ✓');
+          return Promise.resolve();
+        });
+        activeHandlerSheetId = sheet.id;
+        await context.sync();
+      }
+    });
+    return Boolean(activeSheetHandler);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function setupLiveSync() {
+  let eventsOk = false;
+  if (hasExcelApi('1.7')) {
+    try {
+      await Excel.run(async context => {
+        if (!activatedBound && context.workbook.worksheets.onActivated && typeof context.workbook.worksheets.onActivated.add === 'function') {
+          context.workbook.worksheets.onActivated.add(async () => {
+            await bindActiveSheetChanged();
+            scheduleRefresh(20, '시트 바뀜 ✓');
+          });
+          activatedBound = true;
+          await context.sync();
+        }
+      });
+      const changedOk = await bindActiveSheetChanged();
+      eventsOk = activatedBound && changedOk;
+    } catch (e) {
+      eventsOk = false;
+    }
+  }
+  if (!eventsOk && !pollTimer) {
+    pollTimer = setInterval(async () => {
+      if (pollingBusy) return;
+      pollingBusy = true;
+      try {
+        await refreshFromExcel(false, '방금 바뀜 ✓');
+      } finally {
+        pollingBusy = false;
+      }
+    }, 1500);
+  }
+}
+
+function enableAutoShow() {
+  try {
+    const st = Office.context && Office.context.document && Office.context.document.settings;
+    if (st && typeof st.set === 'function') {
+      st.set('Office.AutoShowTaskpaneWithDocument', true);
+      if (typeof st.saveAsync === 'function') st.saveAsync(() => {});
+    }
+  } catch (e) {}
+}
+
+function enterOutsideDemo() {
+  inExcel = false;
+  $('outsideBanner').hidden = false;
+  applySheetData({
+    sheetId: 'demo-bongmyeong',
+    sheetName: '봉명동 예시',
+    d: 봉명동예시,
+    syncText: '예시 카드',
+    mode: 'demo',
+    flash: false
+  });
+}
+
+async function enterExcelMode() {
+  inExcel = true;
+  $('outsideBanner').hidden = true;
+  enableAutoShow();
+  await refreshFromExcel(true, '방금 읽음 ✓');
+  await setupLiveSync();
+}
+
+// ── 시작: Office.onReady (오프라인/밖 브라우저 폴백 포함) ──
+let booted = false;
+function boot(info) {
+  if (booted) return;
+  booted = true;
+  ensureLogoDataUrl().then(() => { if (current) 그리기(); });
+  if (info && typeof Office !== 'undefined' && Office.HostType && info.host === Office.HostType.Excel) {
+    enterExcelMode();
+  } else {
+    enterOutsideDemo();
+  }
+}
+
+if (typeof Office !== 'undefined' && typeof Office.onReady === 'function') {
+  const fallbackTimer = setTimeout(() => { if (!booted) boot(null); }, 2500);
+  Office.onReady(info => {
+    clearTimeout(fallbackTimer);
+    boot(info);
+  });
+} else {
+  boot(null);
+}
+</script>
+</body>
+</html>
