@@ -2459,6 +2459,51 @@ async function readActiveExcelSheet() {
   });
 }
 
+// 12.10 우리 틀(숨은 M17 = 첫 방 줄 · M18 = 끝 방 줄)일 때만: 끝쪽 빈 방 줄을 숨겨 A4 인쇄에 빈 칸 덩어리가 안 찍히게 함
+// 보이는 줄 = 적힌 마지막 방 + 빈 줄 2 (최소 10줄) → 빈 줄에 적으면 아래 빈 줄이 하나 더 나타남 · 형님 다른 엑셀(M17·M18 없음)은 안 건드림
+function 방줄보일끝(raw) {
+  const v = raw.values || [];
+  const r0 = raw.rowIndex || 0;
+  const c0 = raw.columnIndex || 0;
+  const at = (row, col) => {
+    const rr = row - 1 - r0;
+    const cc = col - 1 - c0;
+    return rr >= 0 && cc >= 0 && v[rr] ? v[rr][cc] : undefined;
+  };
+  const first = Number(at(17, 13));
+  const last = Number(at(18, 13));
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 3 || last < first || last - first > 500) return null;
+  if (String(at(first - 1, 2) ?? '').replace(/\s/g, '') !== '호수') return null;
+  if (!/^합계/.test(String(at(last + 1, 1) ?? '').replace(/\s/g, ''))) return null;
+  let lastFilled = first - 1;
+  for (let r = first; r <= last; r++) {
+    for (let c = 1; c <= 6; c++) {
+      const x = at(r, c);
+      if (x !== '' && x != null) { lastFilled = r; break; }
+    }
+  }
+  // 빈 줄 2개: 빈 줄에 적고 Enter 를 눌러도 다음 칸이 숨은 줄을 건너 「합계」 줄로 떨어지지 않게
+  return { first, last, keep: Math.min(last, Math.max(lastFilled + 2, first + 9)) };
+}
+
+async function 빈방줄정리(raw) {
+  if (!hasExcelApi('1.2')) return;
+  const 끝 = 방줄보일끝(raw);
+  if (!끝) return;
+  await Excel.run(async context => {
+    const sheet = context.workbook.worksheets.getItem(raw.id);
+    const show = sheet.getRange(끝.first + ':' + 끝.keep);
+    show.load('rowHidden');
+    const hide = 끝.keep < 끝.last ? sheet.getRange((끝.keep + 1) + ':' + 끝.last) : null;
+    if (hide) hide.load('rowHidden');
+    await context.sync();
+    let changed = false;
+    if (show.rowHidden !== false) { show.rowHidden = false; changed = true; }
+    if (hide && hide.rowHidden !== true) { hide.rowHidden = true; changed = true; }
+    if (changed) await context.sync();
+  });
+}
+
 async function refreshFromExcel(force = false, reason = '방금 바뀜 ✓') {
   const seq = ++readSeq;
   try {
@@ -2479,6 +2524,7 @@ async function refreshFromExcel(force = false, reason = '방금 바뀜 ✓') {
       mode: 'ok',
       flash: isUpdate
     });
+    빈방줄정리(raw).catch(() => {});  // 시트 잠금·옛 엑셀이면 조용히 건너뜀(카드는 그대로)
   } catch (e) {
     if (seq !== readSeq) return;
     setStatus({ sheetName: current?.sheetName || '시트', roomCount: null, syncText: '읽기 실패', mode: 'err' });
